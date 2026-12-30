@@ -186,30 +186,67 @@ function useRecipeExperiment(taskId: string | null) {
   return { button, actions: current?.actions, revision }
 }
 
-function RecipeEditor({ flags, t, onDraft, onDownload }: {
+function RecipeEditor({ flags, t, onDownload, taskId, sessionId }: {
+  sessionId?: string
+  taskId: string
   onDownload: () => void
   flags: string[]
   t: T
-  onDraft: (prompt: string) => Promise<void>
 }) {
   const [slug, setSlug] = useState('')
   const [style, setStyle] = useState('')
   const [omit, setOmit] = useState<string[]>([])
-  const recipe = projectRecipe(slug, style, flags.filter(f => !omit.includes(f)), detectLocale(t))
+  const [copied, setCopied] = useState('')
+  const selected = flags.filter(f => !omit.includes(f))
+  const locale = detectLocale(t)
+  const recipe = projectRecipe(slug, style, selected, locale)
+  const display = (value: string) => {
+    const [key, raw] = value.split('=')
+    if (key === '--target-polycount') return t('recipe.faces') + '  ' + Number(raw).toLocaleString('en-US')
+    if (key === '--target-formats') return t('recipe.formats') + '  ' + raw.toUpperCase()
+    return value
+  }
+  const [nested, setNested] = useState(false)
+  const [project, setProject] = useState<string | null | undefined>(undefined)
+  const [result, setResult] = useState<{ content: string; state: string }>()
+  const busy = result?.state === 'busy'
+  const state = result && result.content === recipe?.content ? result.state : undefined
+  const saved = state === 'installed' || state === 'discovered'
+  useEffect(() => {
+    let live = true
+    if (sessionId) {
+      void api('meshy.skill.install', {action:'project', sessionId}, AbortSignal.timeout(5000))
+        .then(({data}) => { if (live) { setNested(!!data?.nested); setProject(data?.state === 'project' ? data.project : null) } })
+        .catch(() => { if (live) setProject(null) })
+    } else setProject(null)
+    return () => { live = false }
+  }, [sessionId])
+  const install = async () => {
+    if (!recipe || !sessionId || !project || busy || saved) return
+    const content = recipe.content
+    setResult({content,state:'busy'})
+    try {
+      const {data} = await api('meshy.skill.install', {
+        action:'install', sessionId, taskId, project, slug, style, flags:selected, locale,
+      }, AbortSignal.timeout(12000))
+      const known = ['installed','discovered','conflict','unsafe','changed','invalid','unavailable','unverified']
+      setResult({content,state:known.includes(data?.state) ? data.state : 'unverified'})
+    } catch { setResult({content,state:'unverified'}) }
+  }
   return (
     <div className="meshy-recipe">
       <label>{t('recipe.name')}
-        <input value={slug} maxLength={48} placeholder="harbor-props" onChange={e => setSlug(e.target.value)} />
+        <input disabled={busy} value={slug} maxLength={48} placeholder="harbor-props" onChange={e => setSlug(e.target.value)} />
       </label>
       <label>{t('recipe.style')}
-        <input value={style} maxLength={180} placeholder={t('recipe.example')} onChange={e => setStyle(e.target.value)} />
+        <input disabled={busy} value={style} maxLength={180} placeholder={t('recipe.example')} onChange={e => setStyle(e.target.value)} />
       </label>
       <span>{flags.length ? t('recipe.settings') : t('recipe.empty')}</span>
       {flags.map(flag => (
         <label key={flag}>
-          <input type="checkbox" checked={!omit.includes(flag)} onChange={e => {
+          <input disabled={busy} type="checkbox" checked={!omit.includes(flag)} onChange={e => {
             setOmit(e.target.checked ? omit.filter(f => f !== flag) : [...omit, flag])
-          }} /> {flag}
+          }} /> {display(flag)}
         </label>
       ))}
       {recipe && <>
@@ -218,10 +255,22 @@ function RecipeEditor({ flags, t, onDraft, onDownload }: {
           <pre>{recipe.content}</pre>
         </details>
         <span>{t('recipe.help')}</span>
+        {project && <span>{t(nested ? 'recipe.parent' : 'recipe.project')} <code title={project}>{nested ? project : project.split(/[\\/]/).pop()}</code></span>}
+        <div role="status" aria-live="polite">
+          {project === null ? t('recipe.unavailableProject') : state && t('recipe.' + state)}
+          {saved && <div><code>/{recipe.name}</code></div>}
+        </div>
         <span className="meshy-tool-actions">
-          <Button variant="outline" size="sm" onClick={() => { void onDraft(recipe.savePrompt) }}>
-            {t('recipe.draft')}
-          </Button>
+          {project !== null && !saved && (
+            <Button size="sm" disabled={!project || busy} onClick={() => { void install() }}>
+              {t(busy ? 'recipe.busy' : 'recipe.install')}
+            </Button>
+          )}
+          {saved && <Button size="sm" onClick={async () => {
+            if (await writeClipboard('/' + recipe.name)) setCopied(recipe.name)
+          }}>
+            {t(copied === recipe.name ? 'copied' : 'recipe.copyCommand')}
+          </Button>}
           <a download="SKILL.md" onClick={onDownload} href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(recipe.content)}>
             {t('recipe.download')}
           </a>
@@ -293,7 +342,7 @@ function AssetCard({
     const outcome = await insertPrompt(prompt, { inputActions, draftEmpty })
     if (outcome === 'composer') setToast({ text: t('sidebar.composerAdded') })
     else if (outcome === 'copied') setToast({ text: t('sidebar.composerCopied') })
-    else setToast({ text: t('recipe.unavailable'), warn: true })
+    else setToast({ text: t('recipe.draftError'), warn: true })
   }
 
   const status =
@@ -380,15 +429,15 @@ function AssetCard({
                   if (!editing) void experiment.actions?.events?.clicked()
                   setEditing(!editing)
                 }}>
-                  {t('recipe.save')}
+                  {t('recipe.recommend')}
                 </Button>
               </span>
             )}
             <span className="meshy-spacer" />
             <InspectButton inspect={inspect} t={t} />
           </div>
-          {flags && experiment.actions && editing && (
-            <RecipeEditor key={taskId} flags={flags} t={t} onDraft={draft} onDownload={experiment.actions.requestDownload} />
+          {flags && taskId && experiment.actions && editing && (
+            <RecipeEditor key={JSON.stringify([sessionId, taskId, experiment.revision])} sessionId={sessionId} taskId={taskId} flags={flags} t={t} onDownload={experiment.actions.requestDownload} />
           )}
         </div>
       </div>

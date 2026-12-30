@@ -110,9 +110,9 @@ test('A: UI to host to mock DB, stable user assignment, replay, other-site denia
   assert.equal(usage.all({as_of:day*14}).length,0)
   const rows=usage.all({as_of:day*15}).map(r=>({...r}))
   assert.deepEqual(rows,[
-    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,download_request_rate:0,
+    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,install_request_rate:0,install_rate:0,discovery_rate:0,download_request_rate:0,
       download_after_exposure:null,skill_reuse_rate:0,mean_successful_creations:0,repeat_14d:0},
-    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,download_request_rate:0,
+    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,install_request_rate:0,install_rate:0,discovery_rate:0,download_request_rate:0,
       download_after_exposure:0,skill_reuse_rate:0,mean_successful_creations:0.5,repeat_14d:0.5},
   ])
 })
@@ -210,7 +210,7 @@ test('14-day ITT: count confirmed same-Skill runs, distinguish web tasks, retain
   for (const id of ['a','b','c','d']) {
     db.prepare("INSERT INTO identities VALUES('cn',?,?)").run(id,id)
     create.run('origin-'+id,id,start,1)
-    collect({experiment:'dsh_skill_card_v2',region:'cn',subject:id,taskId:'origin-'+id,event:'skill_eligible'})
+    collect({experiment:'dsh_skill_card_v3',region:'cn',subject:id,taskId:'origin-'+id,event:'skill_eligible'})
   }
   create.run('make-one','a',start+1,1)
   create.run('make-two','a',end-1,1)
@@ -235,4 +235,30 @@ test('14-day ITT: count confirmed same-Skill runs, distinguish web tasks, retain
   assert.equal(r.skill_reuse_rate,0.25)
   assert.equal(r.mean_successful_creations,1.5)
   assert.equal(r.repeat_14d,0.75)
+})
+
+test('v3 installation includes manual control requests, ignores duplicate callbacks and rejects forged success from UI', async t => {
+  const db=lab()
+  t.after(()=>db.close())
+  db.exec(`INSERT INTO identities VALUES ('cn','one','a'),('cn','two','b');
+    INSERT INTO creations VALUES('cn','task-1111','a',NULL,10,1),('cn','task-2222','b',NULL,10,1);`)
+  const collect=makeCollector(db,{now:()=>15,draw:()=>0})
+  const submit=(subject,taskId,event)=>collect({experiment:'dsh_skill_card_v3',subject,region:'cn',taskId,event})
+  const send=(event)=>submit('one','task-1111',event)
+  assert.equal(send('skill_installed'),null)
+  assert.equal(send('skill_eligible'),'control')
+  submit('two','task-2222','skill_eligible')
+  const handler=createSkillRoute({identity:()=>({subject:'one',region:'cn'}),collect})
+  for(const event of ['skill_install_requested','skill_installed','skill_discovered']) {
+    assert.equal((await handler(request({taskId:'task-1111',event}))).status,400)
+    assert.equal(send(event),'control')
+    assert.equal(send(event),'control')
+  }
+  submit('two','task-2222','skill_install_requested')
+  const [r]=db.prepare(sql('usage')).all({as_of:15*day})
+  assert.equal(r.install_request_rate,1)
+  assert.equal(r.install_rate,.5)
+  assert.equal(r.discovery_rate,.5)
+  assert.equal(r.skill_reuse_rate,0)
+  assert.equal(r.download_request_rate,0)
 })

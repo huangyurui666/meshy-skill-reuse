@@ -2,11 +2,14 @@
 -- Compare every assigned account over [entry, entry + 14 days), including zeros.
 WITH cohort AS (
   SELECT *, entered+14*86400 AS cutoff FROM allocations
-  WHERE experiment='dsh_skill_card_v2' AND entered+14*86400<=:as_of
+  WHERE experiment='dsh_skill_card_v3' AND entered+14*86400<=:as_of
 ), events AS (
   SELECT a.user_id,
     max(s.event='skill_shown') AS shown,
     max(s.event='skill_clicked') AS clicked,
+    max(s.event='skill_install_requested') AS install_attempt,
+    max(s.event='skill_installed') AS installed,
+    max(s.event='skill_discovered') AS discovered,
     max(s.event='skill_download_requested') AS requested,
     max(s.event='skill_download_requested' AND EXISTS (
       SELECT 1 FROM signals v WHERE v.experiment=s.experiment AND v.user_id=s.user_id
@@ -33,6 +36,9 @@ WITH cohort AS (
 SELECT a.variant, count(*) AS enrolled,
   sum(coalesce(e.shown,0)) AS exposed, sum(coalesce(e.clicked,0)) AS clicked,
   1.0*sum(e.clicked)/nullif(sum(e.shown),0) AS ctr,
+  avg(coalesce(e.install_attempt,0)) AS install_request_rate,
+  avg(coalesce(e.installed,0)) AS install_rate,
+  avg(coalesce(e.discovered,0)) AS discovery_rate,
   avg(coalesce(e.requested,0)) AS download_request_rate,
   1.0*sum(e.requested_after_view)/nullif(sum(e.shown),0) AS download_after_exposure,
   avg(coalesce(u.reused,0)) AS skill_reuse_rate,

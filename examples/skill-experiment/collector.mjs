@@ -23,7 +23,7 @@ export function makeCollector(db, { now = () => Math.floor(Date.now()/1000), dra
       const add = name => db.prepare('INSERT INTO signals VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING')
         .run(experiment, user, region, taskId, name, at)
       if (event === 'skill_eligible') add(event)
-      else if (arm && event === 'skill_download_requested' && seen('skill_eligible')) add(event)
+      else if (arm && ['skill_download_requested','skill_install_requested','skill_installed','skill_discovered'].includes(event) && seen('skill_eligible')) add(event)
       else if (arm === 'treatment' && seen('skill_eligible') && ['skill_shown','skill_clicked'].includes(event)) {
         // A click proves the button was seen even if its earlier impression was dropped.
         if (event === 'skill_clicked') add('skill_shown')
