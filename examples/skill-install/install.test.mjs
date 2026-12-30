@@ -11,7 +11,7 @@ import {apply as setupSkillTool} from '@deepseek-ai/dsh-tool-skill'
 import {createInstallRoute} from '../../lib/skill-install.js'
 import {projectRecipe} from '../../src/client/recipe.ts'
 
-const form={slug:'harbor-props',style:'旧橡木',flags:['--target-polycount=5000','--target-formats=glb'],locale:'zh'}
+const form={slug:'harbor-props',style:'旧橡木',flags:['--target-polycount=5000','--target-formats=glb','--geometry-resolution=2k','--pose-mode=a-pose'],locale:'zh'}
 const recipe=projectRecipe(form.slug,form.style,form.flags,form.locale)
 async function lab(t,nested=false){
   const base=await realpath(await mkdtemp(join(tmpdir(),'meshy-install-')))
@@ -45,13 +45,15 @@ for(const nested of [false,true]) test('install then invoke with official filesy
   const handlers=[]
   setupSkillTool({skills:services.skills,get:()=>undefined,workingDirectory:{host:()=>undefined,ensure:async()=>cwd},
     tools:{register(){}},on:(key,fn)=>{if(key==='agent/pre-step')handlers.push(fn)}})
-  const msg={source:{kind:'user'},content:[{type:'text',text:'/'+recipe.name+' 做一个木桶'}]}
+  const msg={source:{kind:'user'},content:[{type:'text',text:recipe.command+'做一个木桶'}]}
   const args={agent:{session},signal:new AbortController().signal,messages:[msg]}
   const run=i=>i===handlers.length?Promise.resolve({kind:'accept',messages:[msg]}):handlers[i](args,()=>run(i+1))
   const result=(await run(0)).messages.find(m=>m.source.kind==='skill-invocation')
   assert.equal(result.source.name,recipe.name)
   assert.match(result.content[0].text,/5000/)
   assert.match(result.content[0].text,/旧橡木/)
+  assert.match(result.content[0].text,/--geometry-resolution=2k/)
+  assert.match(result.content[0].text,/--pose-mode=a-pose/)
   assert.equal((await install()).state,'discovered')
   assert.equal((await install({style:'changed'})).state,'conflict')
   assert.equal(await readFile(path,'utf8'),recipe.content)

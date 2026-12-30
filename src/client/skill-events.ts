@@ -23,14 +23,14 @@ export function cardEvents(post: Post, taskId: string) {
 
 // Manual access is identical across arms. Only the prominent CTA records impressions
 // and opens. With collection off, keep the local editor but never dispatch events.
-export function recipeActions(group: SkillGroup, post: Post, taskId: string) {
+export function recipeActions(group: SkillGroup | null, post: Post, taskId: string) {
   return {
     manual: true,
-    recommend: group !== 'control',
+    recommend: group === 'treatment' || group === 'off',
     events: group === 'treatment' ? cardEvents(post, taskId) : undefined,
     // Never prevent the native download or interpret the click as a completed save.
     requestDownload: () => {
-      if (group !== 'off') void post('skill_download_requested', taskId).catch(() => null)
+      if (group === 'control' || group === 'treatment') void post('skill_download_requested', taskId).catch(() => null)
     },
   }
 }

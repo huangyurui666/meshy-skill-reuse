@@ -65,3 +65,27 @@ test('the project handoff only fills the draft or copies it, never submits', asy
   assert.equal(copy, savePrompt)
   assert.equal(draft, 'unfinished')
 })
+
+test('keep explicit geometry and pose settings in both CLI forms and the generated file', () => {
+  for (const [resolution, pose] of [['2k','a-pose'], ['4k','t-pose']]) {
+    const flags = ['--geometry-resolution=' + resolution, '--pose-mode=' + pose]
+    for (const args of [flags, ['--geometry-resolution', resolution, '--pose-mode', pose]]) {
+      const selected = recipeSettings({ ...run, argv: ['image-to-3d', 'create', ...args] })
+      assert.deepEqual(selected, flags)
+      const recipe = projectRecipe('character', '', selected, 'zh')
+      for (const flag of flags) assert.ok(recipe.content.includes('"' + flag + '"'))
+    }
+  }
+})
+
+test('reject unsupported geometry and pose values in both the editor and host template', () => {
+  for (const flag of ['--geometry-resolution=8k', '--pose-mode=custom', '--pose-mode=a-pose\nextra']) {
+    assert.deepEqual(recipeSettings({ ...run, argv: ['image-to-3d', 'create', flag] }), [])
+    assert.equal(projectRecipe('character', 'hero', [flag], 'zh'), null)
+  }
+})
+
+test('pasting the copied command immediately before Chinese text separates the arguments', () => {
+  const recipe = projectRecipe('harbor-props', 'oak', [], 'zh')
+  assert.equal(recipe.command + '做一个木桶', '/meshy-project-harbor-props 做一个木桶')
+})

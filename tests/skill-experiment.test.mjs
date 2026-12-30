@@ -262,3 +262,22 @@ test('v3 installation includes manual control requests, ignores duplicate callba
   assert.equal(r.skill_reuse_rate,0)
   assert.equal(r.download_request_rate,0)
 })
+
+test('unassigned cards retain manual access without recommendations or client event posts', async () => {
+  for (const response of [null, 'unexpected', new DOMException('Timed out', 'TimeoutError')]) {
+    const calls = []
+    const post = async event => {
+      calls.push(event)
+      if (response instanceof Error) throw response
+      return response
+    }
+    const group = await enroll(post, first.taskId)
+    assert.equal(group, null)
+    const card = recipeActions(group, post, first.taskId)
+    assert.equal(card.manual, true)
+    assert.equal(card.recommend, false)
+    assert.equal(card.events, undefined)
+    card.requestDownload()
+    assert.deepEqual(calls, ['skill_eligible'])
+  }
+})

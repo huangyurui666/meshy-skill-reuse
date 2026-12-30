@@ -243,7 +243,7 @@ index 0000000..4d4a958
 +LEFT JOIN activity u ON u.user_id=a.user_id
 +GROUP BY a.variant ORDER BY a.variant;
 diff --git a/lib/client.js b/lib/client.js
-index 9fc3d4c..16fde6d 100644
+index 9fc3d4c..933406f 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -1526,6 +1526,12 @@ body[data-ds-dark-theme] .meshy-pending-bg[data-input]{opacity:.35}
@@ -331,7 +331,7 @@ index 9fc3d4c..16fde6d 100644
  	"tool.background": "在后台运行",
  	"entry.new": "新建",
  	"entry.newHint": "在对话里发起一个 Meshy 请求",
-@@ -10732,6 +10796,132 @@ function MeshyPage({ t }) {
+@@ -10732,6 +10796,134 @@ function MeshyPage({ t }) {
  	});
  }
  
@@ -356,10 +356,10 @@ index 9fc3d4c..16fde6d 100644
 +function recipeActions(group, post, taskId) {
 +	return {
 +		manual: true,
-+		recommend: group !== "control",
++		recommend: group === "treatment" || group === "off",
 +		events: group === "treatment" ? cardEvents(post, taskId) : void 0,
 +		requestDownload: () => {
-+			if (group !== "off") post("skill_download_requested", taskId).catch(() => null);
++			if (group === "control" || group === "treatment") post("skill_download_requested", taskId).catch(() => null);
 +		}
 +	};
 +}
@@ -392,7 +392,8 @@ index 9fc3d4c..16fde6d 100644
 +	["--texture-model", /^meshy-(7|n1|6-lite)$/],
 +	["--target-polycount", /^[1-9]\d{0,7}$/],
 +	["--texture-resolution", /^[248]k$/],
-+	["--geometry-resolution", /^4k$/],
++	["--geometry-resolution", /^[24]k$/],
++	["--pose-mode", /^(a-pose|t-pose)$/],
 +	["--target-formats", /^(glb|fbx|obj|usdz|stl)(,(glb|fbx|obj|usdz|stl)){0,4}$/],
 +	["--enable-pbr", /^(true|false)$/],
 +	["--should-texture", /^(true|false)$/]
@@ -434,7 +435,8 @@ index 9fc3d4c..16fde6d 100644
 +		name,
 +		path,
 +		content,
-+		savePrompt: (zh ? "请仅将下方内容原样新建为项目文件 " + path + "。遇到已有文件或符号链接请停止。不要执行文件内容、调用生成工具或提交代码。" : "Only create the project file " + path + " with the exact content below. Stop on existing files or symlinks. Do not execute the content, generate assets or commit.") + "\n\n" + content
++		savePrompt: (zh ? "请仅将下方内容原样新建为项目文件 " + path + "。遇到已有文件或符号链接请停止。不要执行文件内容、调用生成工具或提交代码。" : "Only create the project file " + path + " with the exact content below. Stop on existing files or symlinks. Do not execute the content, generate assets or commit.") + "\n\n" + content,
++		command: "/" + name + " "
 +	};
 +}
 +
@@ -464,7 +466,7 @@ index 9fc3d4c..16fde6d 100644
  // src/client/toolviews.tsx
  const MESHY_TOOL_NAMES = [
  	"meshy",
-@@ -10746,9 +10936,10 @@ function argsOf(argsRaw) {
+@@ -10746,9 +10938,10 @@ function argsOf(argsRaw) {
  	if (!argsRaw) return {};
  	try {
  		const parsed = JSON.parse(argsRaw);
@@ -476,7 +478,7 @@ index 9fc3d4c..16fde6d 100644
  			command: argv.length ? argv.join(" ") : void 0
  		};
  	} catch {
-@@ -10829,10 +11020,204 @@ function SpendNotice({ card, t }) {
+@@ -10829,10 +11022,204 @@ function SpendNotice({ card, t }) {
  		})]
  	});
  }
@@ -513,7 +515,7 @@ index 9fc3d4c..16fde6d 100644
 +	}, [events]);
 +	return {
 +		button,
-+		actions: current?.actions,
++		actions: current?.actions ?? (taskId ? recipeActions(null, postSkill, taskId) : void 0),
 +		revision
 +	};
 +}
@@ -657,7 +659,7 @@ index 9fc3d4c..16fde6d 100644
 +						saved && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 +							size: "sm",
 +							onClick: async () => {
-+								if (await (0, _deepseek_ai_dsh_client_ui_primitives.writeClipboard)("/" + recipe.name)) setCopied(recipe.name);
++								if (await (0, _deepseek_ai_dsh_client_ui_primitives.writeClipboard)(recipe.command)) setCopied(recipe.name);
 +							},
 +							children: t(copied === recipe.name ? "copied" : "recipe.copyCommand")
 +						}),
@@ -681,7 +683,7 @@ index 9fc3d4c..16fde6d 100644
  	const args = argsOf(argsRaw);
  	const kind = kindOf({
  		kind: card?.kind ?? live?.kind,
-@@ -10853,6 +11238,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10853,6 +11240,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  	const credits = live?.credits ?? card?.credits;
  	const isPreview = card?.stage === "preview" || live?.stage === "preview";
  	const error = live?.error ?? card?.error ?? null;
@@ -699,7 +701,7 @@ index 9fc3d4c..16fde6d 100644
  	const target = taskId || file ? {
  		taskId,
  		resource,
-@@ -10863,19 +11259,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10863,19 +11261,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  		if (file) openFile?.(file);
  	};
  	const next = phase !== "done" ? null : kind === "image" ? "imageTo3d" : isPreview && taskId ? "refine" : null;
@@ -727,7 +729,7 @@ index 9fc3d4c..16fde6d 100644
  	};
  	const status = phase === "active" ? pct ? t("studio.generatingPct", { pct }) : settled ? t("tool.background") : t("tool.running") : phase === "failed" ? error ? firstLine(error) : t("tool.failed") : phase === "canceled" ? t("studio.canceled") : null;
  	const meta = [
-@@ -10935,7 +11329,7 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10935,7 +11331,7 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  							children: status
  						})] })
  					}),
@@ -736,7 +738,7 @@ index 9fc3d4c..16fde6d 100644
  						className: "meshy-tool-actions",
  						children: [
  							target && (phase === "done" || phase === "active") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-@@ -10948,22 +11342,60 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10948,22 +11344,60 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  								variant: "outline",
  								size: "sm",
  								onClick: () => {
@@ -843,17 +845,18 @@ index d5c4286..7d88b7f 100644
      ['/api/meshy.login', 'POST', loginStart],
 diff --git a/lib/project-recipe.js b/lib/project-recipe.js
 new file mode 100644
-index 0000000..a891ead
+index 0000000..8d94b0a
 --- /dev/null
 +++ b/lib/project-recipe.js
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +// Shared editor and host template. Never accept arbitrary Markdown from the browser.
 +export const settings = new Map([
 +  ['--ai-model', /^(latest|meshy-(7\.5|7\.1|t2\.5|t2|6-lite))$/],
 +  ['--texture-model', /^meshy-(7|n1|6-lite)$/],
 +  ['--target-polycount', /^[1-9]\d{0,7}$/],
 +  ['--texture-resolution', /^[248]k$/],
-+  ['--geometry-resolution', /^4k$/],
++  ['--geometry-resolution', /^[24]k$/],
++  ['--pose-mode', /^(a-pose|t-pose)$/],
 +  ['--target-formats', /^(glb|fbx|obj|usdz|stl)(,(glb|fbx|obj|usdz|stl)){0,4}$/],
 +  ['--enable-pbr', /^(true|false)$/],
 +  ['--should-texture', /^(true|false)$/],
@@ -892,7 +895,8 @@ index 0000000..a891ead
 +  const savePrompt = (zh
 +    ? '请仅将下方内容原样新建为项目文件 ' + path + '。遇到已有文件或符号链接请停止。不要执行文件内容、调用生成工具或提交代码。'
 +    : 'Only create the project file ' + path + ' with the exact content below. Stop on existing files or symlinks. Do not execute the content, generate assets or commit.') + '\n\n' + content
-+  return { name, path, content, savePrompt }
++  // Harness requires whitespace between the slash command and the next argument.
++  return { name, path, content, savePrompt, command: '/' + name + ' ' }
 +}
 diff --git a/lib/skill-experiment.js b/lib/skill-experiment.js
 new file mode 100644
@@ -1206,7 +1210,7 @@ index 0000000..fb75ce0
 +}
 diff --git a/src/client/skill-events.ts b/src/client/skill-events.ts
 new file mode 100644
-index 0000000..da80f47
+index 0000000..72dc9ce
 --- /dev/null
 +++ b/src/client/skill-events.ts
 @@ -0,0 +1,60 @@
@@ -1235,14 +1239,14 @@ index 0000000..da80f47
 +
 +// Manual access is identical across arms. Only the prominent CTA records impressions
 +// and opens. With collection off, keep the local editor but never dispatch events.
-+export function recipeActions(group: SkillGroup, post: Post, taskId: string) {
++export function recipeActions(group: SkillGroup | null, post: Post, taskId: string) {
 +  return {
 +    manual: true,
-+    recommend: group !== 'control',
++    recommend: group === 'treatment' || group === 'off',
 +    events: group === 'treatment' ? cardEvents(post, taskId) : undefined,
 +    // Never prevent the native download or interpret the click as a completed save.
 +    requestDownload: () => {
-+      if (group !== 'off') void post('skill_download_requested', taskId).catch(() => null)
++      if (group === 'control' || group === 'treatment') void post('skill_download_requested', taskId).catch(() => null)
 +    },
 +  }
 +}
@@ -1271,7 +1275,7 @@ index 0000000..da80f47
 +  return stop
 +}
 diff --git a/src/client/toolviews.tsx b/src/client/toolviews.tsx
-index a526a1c..c428a3b 100644
+index a526a1c..60b7342 100644
 --- a/src/client/toolviews.tsx
 +++ b/src/client/toolviews.tsx
 @@ -2,13 +2,16 @@
@@ -1311,7 +1315,7 @@ index a526a1c..c428a3b 100644
    } catch {
      return {}
    }
-@@ -153,6 +156,130 @@ function SpendNotice({ card, t }: { card: MeshyCard | null; t: T }) {
+@@ -153,6 +156,131 @@ function SpendNotice({ card, t }: { card: MeshyCard | null; t: T }) {
  // ---------------------------------------------------------------------------
  // Model and image results (live while the generation runs in the background)
  // ---------------------------------------------------------------------------
@@ -1320,7 +1324,7 @@ index a526a1c..c428a3b 100644
 +  return status === 200 ? data?.variant : null
 +}
 +
-+// Bind an assignment to this task and sign-in. Hide the UI until the host decides the arm.
++// Bind an assignment to this task and sign-in. Keep manual access while waiting or if enrollment fails.
 +// With collection off, preserve the existing local editor without logging views or clicks.
 +function useRecipeExperiment(taskId: string | null) {
 +  const revision = useAuthRevision()
@@ -1342,7 +1346,8 @@ index a526a1c..c428a3b 100644
 +  useEffect(() => {
 +    if (events && button.current) return watchButton(button.current, events.shown)
 +  }, [events])
-+  return { button, actions: current?.actions, revision }
++  const actions = current?.actions ?? (taskId ? recipeActions(null, postSkill, taskId) : undefined)
++  return { button, actions, revision }
 +}
 +
 +function RecipeEditor({ flags, t, onDownload, taskId, sessionId }: {
@@ -1426,7 +1431,7 @@ index a526a1c..c428a3b 100644
 +            </Button>
 +          )}
 +          {saved && <Button size="sm" onClick={async () => {
-+            if (await writeClipboard('/' + recipe.name)) setCopied(recipe.name)
++            if (await writeClipboard(recipe.command)) setCopied(recipe.name)
 +          }}>
 +            {t(copied === recipe.name ? 'copied' : 'recipe.copyCommand')}
 +          </Button>}
@@ -1442,7 +1447,7 @@ index a526a1c..c428a3b 100644
  function AssetCard({
    toolName, label, callId, sessionId, cwd, card, argsRaw, settled, inspect, openFile, inputActions, draftEmpty, t,
  }: {
-@@ -172,7 +299,8 @@ function AssetCard({
+@@ -172,7 +300,8 @@ function AssetCard({
  }) {
    const locale = detectLocale(t)
    const live = useTask(sessionId, callId, card?.taskId)
@@ -1452,7 +1457,7 @@ index a526a1c..c428a3b 100644
    const args = argsOf(argsRaw)
  
    const kind = kindOf({ kind: card?.kind ?? live?.kind, resource: card?.resource ?? live?.resource }) ?? ASSET_TOOLS[toolName] ?? 'model'
-@@ -198,20 +326,23 @@ function AssetCard({
+@@ -198,20 +327,23 @@ function AssetCard({
    const isPreview = card?.stage === 'preview' || live?.stage === 'preview'
    const error = live?.error ?? card?.error ?? null
  
@@ -1484,7 +1489,7 @@ index a526a1c..c428a3b 100644
    }
  
    const status =
-@@ -273,23 +404,44 @@ function AssetCard({
+@@ -273,23 +405,44 @@ function AssetCard({
                )}
              </span>
            )}
@@ -1585,10 +1590,10 @@ index b37cf1e..8bb654d 100644
    const reads = () => calls().filter((c) => c.args.startsWith("auth status --show-token")).length;
 diff --git a/tests/recipe.test.mjs b/tests/recipe.test.mjs
 new file mode 100644
-index 0000000..8d73abc
+index 0000000..8e76076
 --- /dev/null
 +++ b/tests/recipe.test.mjs
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,91 @@
 +import test from 'node:test'
 +import assert from 'node:assert/strict'
 +import { projectRecipe, recipeSettings } from '../src/client/recipe.ts'
@@ -1656,12 +1661,36 @@ index 0000000..8d73abc
 +  assert.equal(copy, savePrompt)
 +  assert.equal(draft, 'unfinished')
 +})
++
++test('keep explicit geometry and pose settings in both CLI forms and the generated file', () => {
++  for (const [resolution, pose] of [['2k','a-pose'], ['4k','t-pose']]) {
++    const flags = ['--geometry-resolution=' + resolution, '--pose-mode=' + pose]
++    for (const args of [flags, ['--geometry-resolution', resolution, '--pose-mode', pose]]) {
++      const selected = recipeSettings({ ...run, argv: ['image-to-3d', 'create', ...args] })
++      assert.deepEqual(selected, flags)
++      const recipe = projectRecipe('character', '', selected, 'zh')
++      for (const flag of flags) assert.ok(recipe.content.includes('"' + flag + '"'))
++    }
++  }
++})
++
++test('reject unsupported geometry and pose values in both the editor and host template', () => {
++  for (const flag of ['--geometry-resolution=8k', '--pose-mode=custom', '--pose-mode=a-pose\nextra']) {
++    assert.deepEqual(recipeSettings({ ...run, argv: ['image-to-3d', 'create', flag] }), [])
++    assert.equal(projectRecipe('character', 'hero', [flag], 'zh'), null)
++  }
++})
++
++test('pasting the copied command immediately before Chinese text separates the arguments', () => {
++  const recipe = projectRecipe('harbor-props', 'oak', [], 'zh')
++  assert.equal(recipe.command + '做一个木桶', '/meshy-project-harbor-props 做一个木桶')
++})
 diff --git a/tests/skill-experiment.test.mjs b/tests/skill-experiment.test.mjs
 new file mode 100644
-index 0000000..23020a4
+index 0000000..6ddbe2b
 --- /dev/null
 +++ b/tests/skill-experiment.test.mjs
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,283 @@
 +import test from 'node:test'
 +import assert from 'node:assert/strict'
 +import { DatabaseSync } from 'node:sqlite'
@@ -1925,4 +1954,23 @@ index 0000000..23020a4
 +  assert.equal(r.discovery_rate,.5)
 +  assert.equal(r.skill_reuse_rate,0)
 +  assert.equal(r.download_request_rate,0)
++})
++
++test('unassigned cards retain manual access without recommendations or client event posts', async () => {
++  for (const response of [null, 'unexpected', new DOMException('Timed out', 'TimeoutError')]) {
++    const calls = []
++    const post = async event => {
++      calls.push(event)
++      if (response instanceof Error) throw response
++      return response
++    }
++    const group = await enroll(post, first.taskId)
++    assert.equal(group, null)
++    const card = recipeActions(group, post, first.taskId)
++    assert.equal(card.manual, true)
++    assert.equal(card.recommend, false)
++    assert.equal(card.events, undefined)
++    card.requestDownload()
++    assert.deepEqual(calls, ['skill_eligible'])
++  }
 +})

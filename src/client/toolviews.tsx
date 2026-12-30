@@ -161,7 +161,7 @@ async function postSkill(event: SkillEvent, taskId: string) {
   return status === 200 ? data?.variant : null
 }
 
-// Bind an assignment to this task and sign-in. Hide the UI until the host decides the arm.
+// Bind an assignment to this task and sign-in. Keep manual access while waiting or if enrollment fails.
 // With collection off, preserve the existing local editor without logging views or clicks.
 function useRecipeExperiment(taskId: string | null) {
   const revision = useAuthRevision()
@@ -183,7 +183,8 @@ function useRecipeExperiment(taskId: string | null) {
   useEffect(() => {
     if (events && button.current) return watchButton(button.current, events.shown)
   }, [events])
-  return { button, actions: current?.actions, revision }
+  const actions = current?.actions ?? (taskId ? recipeActions(null, postSkill, taskId) : undefined)
+  return { button, actions, revision }
 }
 
 function RecipeEditor({ flags, t, onDownload, taskId, sessionId }: {
@@ -267,7 +268,7 @@ function RecipeEditor({ flags, t, onDownload, taskId, sessionId }: {
             </Button>
           )}
           {saved && <Button size="sm" onClick={async () => {
-            if (await writeClipboard('/' + recipe.name)) setCopied(recipe.name)
+            if (await writeClipboard(recipe.command)) setCopied(recipe.name)
           }}>
             {t(copied === recipe.name ? 'copied' : 'recipe.copyCommand')}
           </Button>}
