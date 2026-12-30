@@ -10,7 +10,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { api, useAuthRevision, checkSession, insertPrompt, MeshyGlyph, openStudio, tagged, useTask, useWorkspaceImage } from './common.tsx'
 import { NoticeToast, type Notice } from './handoff.tsx'
-import { cardEvents, enroll, watchButton, type SkillEvent, type SkillGroup } from './skill-events.ts'
+import { recipeActions, enroll, watchButton, type SkillEvent } from './skill-events.ts'
 import { projectRecipe, recipeSettings } from './recipe.ts'
 import { detectLocale, type T } from './locales.ts'
 import {
@@ -167,26 +167,27 @@ function useRecipeExperiment(taskId: string | null) {
   const revision = useAuthRevision()
   const button = useRef<HTMLSpanElement>(null)
   const [entry, setEntry] = useState<{
-    taskId: string, revision: number, group: SkillGroup, events?: ReturnType<typeof cardEvents>
+    taskId: string, revision: number, actions: ReturnType<typeof recipeActions>
   }>()
   useEffect(() => {
     let active = true
     setEntry(undefined)
     if (taskId) void enroll(postSkill, taskId).then(group => {
       if (!active || !group) return
-      setEntry({ taskId, revision, group, events: group === 'treatment' ? cardEvents(postSkill, taskId) : undefined })
+      setEntry({ taskId, revision, actions: recipeActions(group, postSkill, taskId) })
     })
     return () => { active = false }
   }, [taskId, revision])
   const current = entry && entry.taskId === taskId && entry.revision === revision ? entry : undefined
-  const events = current?.events
+  const events = current?.actions.events
   useEffect(() => {
     if (events && button.current) return watchButton(button.current, events.shown)
   }, [events])
-  return { button, events, visible: !!current && current.group !== 'control', revision }
+  return { button, actions: current?.actions, revision }
 }
 
-function RecipeEditor({ flags, t, onDraft }: {
+function RecipeEditor({ flags, t, onDraft, onDownload }: {
+  onDownload: () => void
   flags: string[]
   t: T
   onDraft: (prompt: string) => Promise<void>
@@ -221,7 +222,7 @@ function RecipeEditor({ flags, t, onDraft }: {
           <Button variant="outline" size="sm" onClick={() => { void onDraft(recipe.savePrompt) }}>
             {t('recipe.draft')}
           </Button>
-          <a download="SKILL.md" href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(recipe.content)}>
+          <a download="SKILL.md" onClick={onDownload} href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(recipe.content)}>
             {t('recipe.download')}
           </a>
         </span>
@@ -354,7 +355,7 @@ function AssetCard({
               )}
             </span>
           )}
-          <span className="meshy-tool-actions">
+          <div className="meshy-tool-actions">
             {target && (phase === 'done' || phase === 'active') && (
               <Button variant="outline" size="sm" onClick={view}>
                 {t('tool.view')}
@@ -365,10 +366,18 @@ function AssetCard({
                 {t(`action.${next}`)}
               </Button>
             )}
-            {flags && experiment.visible && (
+            {flags && experiment.actions?.manual && (
+              <details className="meshy-recipe-more">
+                <summary>{t('recipe.more')}</summary>
+                <Button variant="outline" size="sm" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+                  {t('recipe.save')}
+                </Button>
+              </details>
+            )}
+            {flags && experiment.actions?.recommend && (
               <span ref={experiment.button}>
                 <Button variant="outline" size="sm" aria-expanded={editing} onClick={() => {
-                  if (!editing) void experiment.events?.clicked()
+                  if (!editing) void experiment.actions?.events?.clicked()
                   setEditing(!editing)
                 }}>
                   {t('recipe.save')}
@@ -377,8 +386,10 @@ function AssetCard({
             )}
             <span className="meshy-spacer" />
             <InspectButton inspect={inspect} t={t} />
-          </span>
-          {flags && experiment.visible && editing && <RecipeEditor key={taskId} flags={flags} t={t} onDraft={draft} />}
+          </div>
+          {flags && experiment.actions && editing && (
+            <RecipeEditor key={taskId} flags={flags} t={t} onDraft={draft} onDownload={experiment.actions.requestDownload} />
+          )}
         </div>
       </div>
       {toast && <NoticeToast notice={toast} onDone={() => setToast(undefined)} />}

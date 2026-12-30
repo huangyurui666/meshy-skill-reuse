@@ -1,5 +1,5 @@
 // Transport sends only the event name and task ID to the plugin host. No prompt or login data.
-export type SkillEvent = 'skill_eligible' | 'skill_shown' | 'skill_clicked'
+export type SkillEvent = 'skill_eligible' | 'skill_shown' | 'skill_clicked' | 'skill_download_requested'
 type Post = (event: SkillEvent, taskId: string) => Promise<unknown>
 export type SkillGroup = 'control' | 'treatment' | 'off'
 
@@ -19,6 +19,20 @@ export function cardEvents(post: Post, taskId: string) {
   const shown = () => exposure ??= post('skill_shown', taskId).catch(() => null)
   const clicked = () => click ??= shown().then(() => post('skill_clicked', taskId)).catch(() => null)
   return { shown, clicked }
+}
+
+// Manual access is identical across arms. Only the prominent CTA records impressions
+// and opens. With collection off, keep the local editor but never dispatch events.
+export function recipeActions(group: SkillGroup, post: Post, taskId: string) {
+  return {
+    manual: true,
+    recommend: group !== 'control',
+    events: group === 'treatment' ? cardEvents(post, taskId) : undefined,
+    // Never prevent the native download or interpret the click as a completed save.
+    requestDownload: () => {
+      if (group !== 'off') void post('skill_download_requested', taskId).catch(() => null)
+    },
+  }
 }
 
 // Observe the actual button area, not the moment the card is mounted in a long chat.

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { createSkillRoute, localSkillCollector } from '../lib/skill-experiment.js'
-import { cardEvents, enroll, watchButton } from '../src/client/skill-events.ts'
-import { makeCollector } from '../examples/skill-experiment/collector.mjs'
+import { cardEvents, enroll, watchButton, recipeActions } from '../src/client/skill-events.ts'
+import { makeCollector, recordSkillRun } from '../examples/skill-experiment/collector.mjs'
 
 const sql = name => readFileSync(new URL('../examples/skill-experiment/' + name + '.sql', import.meta.url), 'utf8')
 const request = data => new Request('http://host/api/meshy.skill', {
@@ -19,7 +19,7 @@ function lab() {
   return db
 }
 
-test('only eligible, exposed and opened events, never trust client identity or return internals', async () => {
+test('only allowlisted events, never trust client identity or return internals', async () => {
   const route = (collect, identity = () => account) => createSkillRoute({ collect, identity })
   assert.deepEqual(await (await route(null)(request(first))).json(), { variant: 'off' })
   const forbidden = () => { throw new Error('private') }
@@ -110,8 +110,10 @@ test('A: UI to host to mock DB, stable user assignment, replay, other-site denia
   assert.equal(usage.all({as_of:day*14}).length,0)
   const rows=usage.all({as_of:day*15}).map(r=>({...r}))
   assert.deepEqual(rows,[
-    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,repeat_14d:0},
-    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,repeat_14d:0.5},
+    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,download_request_rate:0,
+      download_after_exposure:null,skill_reuse_rate:0,mean_successful_creations:0,repeat_14d:0},
+    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,download_request_rate:0,
+      download_after_exposure:0,skill_reuse_rate:0,mean_successful_creations:0.5,repeat_14d:0.5},
   ])
 })
 
@@ -138,4 +140,99 @@ test('B: other payer, multiple tasks, nonbuyers, cross-subscription displacement
   assert.equal(b.first_cents,8000)
   assert.equal(b.mean_90d_cents,3000)
   assert.equal(b.mean_90d_cents-c.mean_90d_cents,2000)
+})
+
+test('same manual access, extra recommendation only in treatment, no analytics when off', async () => {
+  const calls = []
+  const post = async (name,id) => { calls.push([name,id]); throw new Error('offline') }
+  for (const group of ['off','control','treatment']) {
+    const card = recipeActions(group,post,first.taskId)
+    assert.equal(card.manual,true)
+    assert.equal(!!card.events,group === 'treatment')
+    if (group !== 'off') assert.equal(card.recommend,group === 'treatment')
+    assert.equal(card.requestDownload(),undefined) // native link must proceed even offline
+  }
+  assert.deepEqual(calls,Array(2).fill(['skill_download_requested',first.taskId]))
+})
+
+test('both groups can request downloads; only exposed users enter post-view conversion', async t => {
+  const db=lab()
+  t.after(()=>db.close())
+  db.exec(`
+    INSERT INTO identities VALUES('cn','login-a','a'),('cn','login-b','b'),('cn','login-c','c');
+    INSERT INTO creations VALUES ('cn','task-aaa1','a',NULL,100,1),
+      ('cn','task-bbb1','b',NULL,101,1), ('cn','task-ccc1','c',NULL,102,1);
+  `)
+  let login, at=120
+  const arms=[0,1,1]
+  const collect=makeCollector(db,{now:()=>at,draw:()=>arms.shift()})
+  const handler=createSkillRoute({identity:()=>({region:'cn',subject:login}),collect})
+  const post=async(event,taskId)=>(await (await handler(request({event,taskId}))).json()).variant
+  for (const id of ['a','b','c']) {
+    login='login-'+id
+    const task='task-'+id.repeat(3)+'1'
+    assert.equal(await post('skill_download_requested',task),null)
+    const group=await enroll(post,task)
+    const pending=[]
+    const card=recipeActions(group,(name,key)=>{
+      const p=post(name,key)
+      pending.push(p)
+      return p
+    },task)
+    if (id==='a') assert.equal(await post('skill_shown',task),null)
+    if (id==='b') await card.events.clicked()
+    card.requestDownload()
+    card.requestDownload()
+    await Promise.all(pending)
+    // Opening the card after a manual download is not a post-view conversion.
+    if (id==='c') { at++; await card.events.shown() }
+  }
+  assert.equal(db.prepare("SELECT count(*) n FROM signals WHERE event='skill_download_requested'").get().n,3)
+  const [c,b]=db.prepare(sql('usage')).all({as_of:15*day})
+  assert.equal(c.exposed,0)
+  assert.equal(c.download_request_rate,1)
+  assert.equal(c.download_after_exposure,null)
+  assert.equal(b.exposed,2)
+  assert.equal(b.clicked,1)
+  assert.equal(b.download_request_rate,1)
+  assert.equal(b.download_after_exposure,0.5)
+  assert.equal(b.skill_reuse_rate,0)
+  assert.equal(await post('skill_download_requested','task-aaa1'),null)
+})
+
+test('14-day ITT: count confirmed same-Skill runs, distinguish web tasks, retain zero users', t => {
+  const db=lab()
+  t.after(()=>db.close())
+  const start=100, end=start+14*day
+  const collect=makeCollector(db,{now:()=>start,draw:()=>1})
+  const create=db.prepare("INSERT INTO creations VALUES('cn',?,?,NULL,?,?)")
+  const run=(id,taskId,skillId)=>recordSkillRun(db,{region:'cn',subject:id,taskId,skillId})
+  for (const id of ['a','b','c','d']) {
+    db.prepare("INSERT INTO identities VALUES('cn',?,?)").run(id,id)
+    create.run('origin-'+id,id,start,1)
+    collect({experiment:'dsh_skill_card_v2',region:'cn',subject:id,taskId:'origin-'+id,event:'skill_eligible'})
+  }
+  create.run('make-one','a',start+1,1)
+  create.run('make-two','a',end-1,1)
+  create.run('make-three','b',start+2,1)
+  create.run('make-four','b',start+3,1)
+  create.run('web-one','c',start+100,0)
+  create.run('web-two','c',start+200,0)
+  create.run('too-late','d',end,1)
+  create.run('too-early','d',start-1,1)
+  assert.equal(run('b','make-one','harbor'),false)
+  assert.equal(run('a','unknown','harbor'),false)
+  assert.equal(run('a','make-one','harbor'),true)
+  assert.equal(run('a','make-one','harbor'),false)
+  assert.equal(run('a','make-one','other'),false)
+  assert.equal(run('a','make-two','harbor'),true)
+  assert.equal(run('b','make-three','harbor'),true)
+  assert.equal(run('b','make-four','other'),true)
+  const q=db.prepare(sql('usage'))
+  assert.equal(q.all({as_of:end-1}).length,0)
+  const [r]=q.all({as_of:end})
+  assert.equal(r.enrolled,4)
+  assert.equal(r.skill_reuse_rate,0.25)
+  assert.equal(r.mean_successful_creations,1.5)
+  assert.equal(r.repeat_14d,0.75)
 })

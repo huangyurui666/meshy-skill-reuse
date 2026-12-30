@@ -1,18 +1,43 @@
--- Bind :as_of to the data watermark. Compare all assigned users with 14 complete UTC days.
--- The original day is excluded from repeat creates, included for entry impressions & clicks.
+-- SQLite. Bind :as_of to a complete UTC watermark (Unix seconds).
+-- Compare every assigned account over [entry, entry + 14 days), including zeros.
 WITH cohort AS (
-  SELECT *, (entered / 86400 + 1) * 86400 AS next_day
-  FROM allocations WHERE experiment='dsh_skill_card_v1'
-), users AS (
-  SELECT a.*,
-    EXISTS(SELECT 1 FROM signals s WHERE s.experiment=a.experiment AND s.user_id=a.user_id
-      AND s.event='skill_shown' AND s.at>=a.entered AND s.at<a.next_day+14*86400) shown,
-    EXISTS(SELECT 1 FROM signals s WHERE s.experiment=a.experiment AND s.user_id=a.user_id
-      AND s.event='skill_clicked' AND s.at>=a.entered AND s.at<a.next_day+14*86400) clicked,
-    EXISTS(SELECT 1 FROM creations c WHERE c.user_id=a.user_id
-      AND c.completed_at>=a.next_day AND c.completed_at<a.next_day+14*86400) repeated
-  FROM cohort a WHERE a.next_day+14*86400<=:as_of
+  SELECT *, entered+14*86400 AS cutoff FROM allocations
+  WHERE experiment='dsh_skill_card_v2' AND entered+14*86400<=:as_of
+), events AS (
+  SELECT a.user_id,
+    max(s.event='skill_shown') AS shown,
+    max(s.event='skill_clicked') AS clicked,
+    max(s.event='skill_download_requested') AS requested,
+    max(s.event='skill_download_requested' AND EXISTS (
+      SELECT 1 FROM signals v WHERE v.experiment=s.experiment AND v.user_id=s.user_id
+        AND v.region=s.region AND v.task_id=s.task_id AND v.event='skill_shown'
+        AND v.at>=a.entered AND v.at<=s.at
+    )) AS requested_after_view
+  FROM cohort a JOIN signals s ON a.experiment=s.experiment AND a.user_id=s.user_id
+    AND s.at>=a.entered AND s.at<a.cutoff
+  GROUP BY a.user_id
+), per_skill AS (
+  -- creations already excludes failures, retries and refinements. Include all
+  -- channels, even tasks with no Skill, but never the original enrollment task.
+  SELECT a.user_id, r.skill_id, count(*) AS tasks
+  FROM cohort a JOIN creations c ON c.user_id=a.user_id
+    AND c.completed_at>=a.entered AND c.completed_at<a.cutoff
+    AND NOT (c.region=a.entry_region AND c.task_id=a.entry_task)
+  LEFT JOIN skill_runs r ON r.region=c.region AND r.task_id=c.task_id
+  GROUP BY a.user_id,r.skill_id
+), activity AS (
+  SELECT user_id, sum(tasks) AS tasks,
+    max(skill_id IS NOT NULL AND tasks>=2) AS reused
+  FROM per_skill GROUP BY user_id
 )
-SELECT variant, count(*) AS enrolled, sum(shown) AS exposed, sum(clicked) AS clicked,
-       1.0*sum(clicked)/nullif(sum(shown),0) AS ctr, avg(repeated) AS repeat_14d
-FROM users GROUP BY variant ORDER BY variant;
+SELECT a.variant, count(*) AS enrolled,
+  sum(coalesce(e.shown,0)) AS exposed, sum(coalesce(e.clicked,0)) AS clicked,
+  1.0*sum(e.clicked)/nullif(sum(e.shown),0) AS ctr,
+  avg(coalesce(e.requested,0)) AS download_request_rate,
+  1.0*sum(e.requested_after_view)/nullif(sum(e.shown),0) AS download_after_exposure,
+  avg(coalesce(u.reused,0)) AS skill_reuse_rate,
+  avg(coalesce(u.tasks,0)) AS mean_successful_creations,
+  avg(coalesce(u.tasks,0)>0) AS repeat_14d
+FROM cohort a LEFT JOIN events e ON e.user_id=a.user_id
+LEFT JOIN activity u ON u.user_id=a.user_id
+GROUP BY a.variant ORDER BY a.variant;

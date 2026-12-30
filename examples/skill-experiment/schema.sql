@@ -5,7 +5,12 @@ CREATE TABLE identities(region TEXT, subject TEXT, user_id TEXT NOT NULL, PRIMAR
 CREATE TABLE creations(region TEXT, task_id TEXT, user_id TEXT NOT NULL, org_id TEXT,
   completed_at INTEGER NOT NULL, eligible INTEGER DEFAULT 0, PRIMARY KEY(region,task_id));
 CREATE TABLE allocations(experiment TEXT, user_id TEXT, variant TEXT NOT NULL CHECK(variant IN ('control','treatment')),
-  entered INTEGER NOT NULL, PRIMARY KEY(experiment,user_id));
+  entered INTEGER NOT NULL, entry_region TEXT NOT NULL, entry_task TEXT NOT NULL, PRIMARY KEY(experiment,user_id));
+-- The trusted runtime resolves a project Skill to a stable, opaque ID. A task
+-- can be attributed to one Skill at most. Never infer execution from a download.
+CREATE TABLE skill_runs(region TEXT NOT NULL, task_id TEXT NOT NULL, skill_id TEXT NOT NULL,
+  PRIMARY KEY(region,task_id), FOREIGN KEY(region,task_id) REFERENCES creations(region,task_id));
+CREATE INDEX creations_by_account ON creations(user_id,completed_at);
 -- Store one occurrence per account/task/event even if the client remounts or resends.
 CREATE TABLE signals(experiment TEXT, user_id TEXT, region TEXT, task_id TEXT, event TEXT, at INTEGER NOT NULL,
   PRIMARY KEY(experiment,user_id,region,task_id,event));

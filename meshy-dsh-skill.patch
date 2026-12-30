@@ -1,52 +1,52 @@
 diff --git a/examples/skill-experiment/README.md b/examples/skill-experiment/README.md
 new file mode 100644
-index 0000000..ca493c3
+index 0000000..9398e41
 --- /dev/null
 +++ b/examples/skill-experiment/README.md
 @@ -0,0 +1,37 @@
-+# Skill 实验代码导读
++# 如何检验主动推荐的效果
 +
-+第一部分是插件补丁，第二部分是用虚构数据跑通的后台示例。后者不随插件发布。示例 SQL 采用 SQLite 语法，表名是建议的数据接口，没有连接 Meshy 的生产库。
++实验 `dsh_skill_card_v2` 采用新分组，避免混入旧版“对照组无入口”的记录。随附的 SQLite 示例使用合成数据。生产数据和真实宿主执行回调仍需接入。
 +
-+## 一次点击怎么被记录
++## 1. 两组都能手动保存
 +
-+| 文件与函数 | 负责什么 |
++[结果卡](../../src/client/toolviews.tsx)在符合条件的模型生成成功后询问分组。[参数提取](../../src/client/recipe.ts)排除预览、失败任务和非生成命令。两组都能通过「更多」手动保存，使用相同的参数编辑器。实验组额外展示「保存为 Skill」按钮。
++
++| 事件 | 何时记录 | 适用范围 |
++|---|---|---|
++| skill_eligible | 宿主确认符合条件的账号和任务，首次入组时固定分组 | 两组 |
++| skill_shown | 前台页面中推荐按钮至少一半可见，或直接点击推荐 | 实验组 |
++| skill_clicked | 通过推荐展开编辑器 | 实验组 |
++| skill_download_requested | 点击原生下载链接。不会等待上报完成，也不代表保存或加载成功 | 两组 |
++
++[前端事件](../../src/client/skill-events.ts)只提交事件名和任务 ID。[宿主路由](../../lib/skill-experiment.js)用登录态解析身份，禁止客户端指定分组、用户和时间。[参考采集器](collector.mjs)校验任务归属和资格，按实验、账号、站点、任务、事件去重。手动入口不会伪造曝光或点击。推荐曝光后下载的描述性转化率按同一任务的首次记录计算，受事件到达顺序影响。比较两组时使用全体入组账号。
++
++## 2. 从生成任务计算增量
++
++[表结构](schema.sql)中的 creations 代表全渠道独立成功任务，预先排除失败、预览、细化、重复导出和重试。首次入组保留原任务标识。执行 [usage.sql](usage.sql) 时，将 `:as_of` 绑定到数据已完整入库的 UTC 秒级时间戳。仅纳入观察满 14 天的账号，区间从入组时刻开始，到第 14 天相同时刻之前结束。14 天是实验示例，正式窗口需结合项目制作周期确定。
++
++| 输出字段 | 口径 |
 +|---|---|
-+| [recipe.ts](../../src/client/recipe.ts) 的 recipeSettings、projectRecipe | 校验任务状态与支持的参数。只导出用户确认的设置和风格，不转存原始提示词、参考图地址或凭证。 |
-+| [toolviews.tsx](../../src/client/toolviews.tsx) 的 AssetCard、useRecipeExperiment | 满足条件后向宿主询问分组。对照组不显示按钮，实验组展开时记录点击。更换账号或任务后重新询问，旧响应作废。 |
-+| [skill-events.ts](../../src/client/skill-events.ts) 的 watchButton、cardEvents | 前台标签页里按钮区域至少有一半可见才记曝光。若先点击，则先补曝光。每次挂载只记一次展开，后端再跨挂载去重。 |
-+| [index.js](../../lib/index.js) 的 handleSkill | 注册宿主本地 POST /api/meshy.skill。从登录态取 region 与 subject。currentAccount() 只是进程内的登录版本号，不能用来跨设备关联。 |
-+| [skill-experiment.js](../../lib/skill-experiment.js) 的 createSkillRoute | 只接受 event、taskId 两个字段，不接受客户端指定用户、金额、组别和时间。开启采集后，缺身份、身份切换、分组不可用时不展示实验按钮。 |
++| download_request_rate | 发起过下载的账号占全部入组账号的比例 |
++| download_after_exposure | 同一任务曝光后发起下载的账号占曝光账号的比例。没有曝光时为空 |
++| skill_reuse_rate | 用同一份 Skill 完成至少两个不同任务的账号数 ÷ 全部入组账号数 |
++| mean_successful_creations | 全渠道成功任务数 ÷ 全部入组账号数。包含网页等其他渠道，排除入组任务 |
++| repeat_14d | 入组后至少成功生成一次的账号占比，单独列作参考 |
 +
-+点击只表示打开编辑器。下载和生成草稿也无法证明文件已落盘。现有三项埋点能验证推荐入口的整体影响，不能证明某个同事确实用了同一个 Skill。要验证传播，需要经授权的规范 ID、版本和服务端执行记录。
++先按账号和规范汇总，再按组取均值。一个人使用两份不同规范各一次不算复用。未下载和零次使用的账号保留在分母中。实验组与对照组的差值用于估计推荐效果。3D 模型下载率需另接模型交付记录，不能由 Skill 下载推断。
 +
-+## 怎样接后台
++## 3. 可信数据如何接入
 +
-+1. **身份与资格。** [collector.mjs](collector.mjs) 的 makeCollector 是服务端参考实现。正式接入时在可信服务中验证登录授权、站点与任务归属，从认证上下文解析主体。用站点和主体映射内部 user_id。只接受实验期内符合条件的已完成任务，排除演示、历史回放和不合规数据。未建立映射的 API Key 和跨账号任务不参与。不要把浏览器传入的用户 ID 或邮箱作为关联依据。
-+2. **随机分组。** 同一实验、同一内部用户只随机一次，首次资格时间作为入组时间。事件按实验、账号、站点、任务和事件名去重。服务端需要支持事务、幂等、采集许可、留存和删除策略。生产分组结果必须存储在共享服务中。
-+3. **账号分析。** [usage.sql](usage.sql) 比较入组次日开始 14 个完整 UTC 自然日的全渠道再次生成率。[personal.sql](personal.sql) 对比入组后 30 天个人新订单支付率和每账号实付金额，按订单去重、扣除退款，排除续费。已有用户的新购买也计入，不能称为首购率。两项指标均保留零行为账号。
-+4. **组织分析。** [revenue.sql](revenue.sql) 使用独立的组织实验名单。受益工作区通过已验证的归属记录映射到 org_id，账单行按同一组织归集，付款人可以是管理员。缺少组织归属时单列待核对，不依据邮箱域名猜测。个人订阅替代仅在明确关联时作为负项列入一次，不能和退款重复扣减。
-+5. **收益判断。** 团队报表使用观察满 90 天的组织，回看前 28 天是否新增第二位创作者。用实验组 mean_90d_cents 减对照组同字段得到每组织 90 天增量贡献，单位为美分。使用同一币种、服务期内确认的收入与实际可变成本，不能把个人报表和团队报表直接相加。正式分析需按付费层分层并给出组织级置信区间。
-+
-+[示例表结构](schema.sql) 中 creations 是预先合并重试、细化和重复导出的全渠道成功任务视图。按入组时间冻结组织名单和成员基线。ledger 每条是独立财务分录，first、seats、credits、other 只记一次，迁移、退款、服务成本以负数入账。SQL 的 :as_of 绑定已完整入库的 UTC 秒级时间戳。
-+
-+## 怎么运行与验证
-+
-+使用 Node.js 24，在源码根目录执行以下命令。测试只使用内存数据库和虚构账号，无需登录或消耗积分。
-+
-+```sh
-+node --test tests/recipe.test.mjs tests/skill-experiment.test.mjs
-+```
-+
-+在已加载补丁的本地宿主中，默认关闭采集，宿主返回 off，保留原来的保存按钮。设置环境变量 MESHY_DSH_SKILL_EXPERIMENT=local 并重新启动宿主，才会在宿主日志打印脱敏事件。该模式仅用于调试，分组限当前进程，重启后重置，最多保留一万条去重键。调试模式无法独立校验历史任务归属，不得作为生产数据。
-+
-+[测试代码](../../tests/skill-experiment.test.mjs) 通过注入模拟收集器验证多个场景。正式上线前，Meshy 需在 createHostRuntime 的 skillCollector 注入点接入获准的鉴权接口，核对内部数据映射，完成真实宿主联调。默认插件不会把埋点发往 Meshy。当前请求采用尽力上报，缺失时需监控采集成功率和分组偏差。
++1. 在 [createHostRuntime](../../lib/index.js) 中注入经授权的 skillCollector。服务端验证账号、实验期和任务归属，排除历史回放和无授权账号，并持久化分组。当前默认关闭采集。仅在本地调试时设置 MESHY_DSH_SKILL_EXPERIMENT=local 并重启宿主。调试日志仅保留脱敏标识，分组重启后重置，不能用于生产分析。
++2. 在可信宿主确认某个项目 Skill 实际驱动了任务、服务端确认独立生成成功后，由服务端调用 [recordSkillRun](collector.mjs)。传入已核验的站点、登录主体、任务 ID 和稳定匿名规范 ID。注册表要区分不同项目中同名的文件。不要从下载、命令文本或文件名推断执行。每个任务至多归属一份规范。若无法取得可信执行记录，复用率应标为不可测，不能把缺失记录当作零复用。
++3. [个人订单](personal.sql)示例比较 30 天净支付，不含续费和团队订单。[组织实验](revenue.sql)另按组织分组，观察 28 天新增创作者和 90 天贡献。按受益组织归属订单，扣除退款、明确替代的个人收入与可变成本。不可把个人和组织结果直接相加。
++4. 使用 Node.js 24 在项目根目录执行 `node --test tests/recipe.test.mjs tests/skill-experiment.test.mjs`。[实验测试](../../tests/skill-experiment.test.mjs)覆盖身份校验、跨组限制、下载重放、两份规范、跨渠道任务、零使用账号和观察期边界。
 diff --git a/examples/skill-experiment/collector.mjs b/examples/skill-experiment/collector.mjs
 new file mode 100644
-index 0000000..b2bbf07
+index 0000000..2dec566
 --- /dev/null
 +++ b/examples/skill-experiment/collector.mjs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,54 @@
 +// Reference only: run inside a trusted service, after authentication, consent and cohort checks.
 +// Never expose this callback as a public handler accepting a client-supplied subject.
 +import { randomInt } from 'node:crypto'
@@ -65,13 +65,14 @@ index 0000000..b2bbf07
 +      let arm = find()?.variant
 +      if (!arm && event === 'skill_eligible') {
 +        arm = draw() ? 'treatment' : 'control'
-+        db.prepare('INSERT INTO allocations VALUES(?,?,?,?)').run(experiment, user, arm, at)
++        db.prepare('INSERT INTO allocations VALUES(?,?,?,?,?,?)').run(experiment, user, arm, at, region, taskId)
 +      }
 +      const seen = name => db.prepare('SELECT 1 FROM signals WHERE experiment=? AND user_id=? AND region=? AND task_id=? AND event=?')
 +        .get(experiment, user, region, taskId, name)
 +      const add = name => db.prepare('INSERT INTO signals VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING')
 +        .run(experiment, user, region, taskId, name, at)
 +      if (event === 'skill_eligible') add(event)
++      else if (arm && event === 'skill_download_requested' && seen('skill_eligible')) add(event)
 +      else if (arm === 'treatment' && seen('skill_eligible') && ['skill_shown','skill_clicked'].includes(event)) {
 +        // A click proves the button was seen even if its earlier impression was dropped.
 +        if (event === 'skill_clicked') add('skill_shown')
@@ -85,9 +86,24 @@ index 0000000..b2bbf07
 +    }
 +  }
 +}
++
++// Server-side adapter, NOT a client event. Call only after the host confirms
++// which project Skill ran and the canonical creation has succeeded. The ID
++// comes from the trusted Skill registry, never a prompt, file name or path.
++export function recordSkillRun(db, { region, subject, taskId, skillId }) {
++  if (typeof skillId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(skillId)) return false
++  const saved = db.prepare(`
++    INSERT INTO skill_runs(region, task_id, skill_id)
++    SELECT c.region, c.task_id, ? FROM creations c
++    JOIN identities i ON i.region=c.region AND i.user_id=c.user_id
++    WHERE c.region=? AND c.task_id=? AND i.subject=?
++    ON CONFLICT(region,task_id) DO NOTHING
++  `).run(skillId, region, taskId, subject)
++  return saved.changes === 1
++}
 diff --git a/examples/skill-experiment/personal.sql b/examples/skill-experiment/personal.sql
 new file mode 100644
-index 0000000..03687ca
+index 0000000..8bedba7
 --- /dev/null
 +++ b/examples/skill-experiment/personal.sql
 @@ -0,0 +1,11 @@
@@ -97,7 +113,7 @@ index 0000000..03687ca
 +  SELECT a.user_id, a.variant, coalesce(sum(p.net_cents),0) AS paid
 +  FROM allocations a LEFT JOIN personal_orders p ON p.user_id=a.user_id
 +      AND p.paid_at>=a.entered AND p.paid_at<a.entered+30*86400
-+  WHERE a.experiment='dsh_skill_card_v1' AND a.entered+30*86400<=:as_of
++  WHERE a.experiment='dsh_skill_card_v2' AND a.entered+30*86400<=:as_of
 +  GROUP BY a.user_id, a.variant
 +)
 +SELECT variant, count(*) AS enrolled, avg(paid>0) AS paid_30d, avg(paid) AS mean_net_cents
@@ -131,10 +147,10 @@ index 0000000..4e638cf
 +FROM amounts GROUP BY variant ORDER BY variant;
 diff --git a/examples/skill-experiment/schema.sql b/examples/skill-experiment/schema.sql
 new file mode 100644
-index 0000000..e3f68bf
+index 0000000..fd6a28e
 --- /dev/null
 +++ b/examples/skill-experiment/schema.sql
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,28 @@
 +-- Synthetic SQLite contract. Tables and IDs here are illustrative, not Meshy production names.
 +-- Times are UTC Unix seconds. A trusted service maps a verified principal and task to user_id.
 +CREATE TABLE identities(region TEXT, subject TEXT, user_id TEXT NOT NULL, PRIMARY KEY(region,subject));
@@ -142,7 +158,12 @@ index 0000000..e3f68bf
 +CREATE TABLE creations(region TEXT, task_id TEXT, user_id TEXT NOT NULL, org_id TEXT,
 +  completed_at INTEGER NOT NULL, eligible INTEGER DEFAULT 0, PRIMARY KEY(region,task_id));
 +CREATE TABLE allocations(experiment TEXT, user_id TEXT, variant TEXT NOT NULL CHECK(variant IN ('control','treatment')),
-+  entered INTEGER NOT NULL, PRIMARY KEY(experiment,user_id));
++  entered INTEGER NOT NULL, entry_region TEXT NOT NULL, entry_task TEXT NOT NULL, PRIMARY KEY(experiment,user_id));
++-- The trusted runtime resolves a project Skill to a stable, opaque ID. A task
++-- can be attributed to one Skill at most. Never infer execution from a download.
++CREATE TABLE skill_runs(region TEXT NOT NULL, task_id TEXT NOT NULL, skill_id TEXT NOT NULL,
++  PRIMARY KEY(region,task_id), FOREIGN KEY(region,task_id) REFERENCES creations(region,task_id));
++CREATE INDEX creations_by_account ON creations(user_id,completed_at);
 +-- Store one occurrence per account/task/event even if the client remounts or resends.
 +CREATE TABLE signals(experiment TEXT, user_id TEXT, region TEXT, task_id TEXT, event TEXT, at INTEGER NOT NULL,
 +  PRIMARY KEY(experiment,user_id,region,task_id,event));
@@ -160,48 +181,75 @@ index 0000000..e3f68bf
 +  paid_at INTEGER NOT NULL, net_cents INTEGER NOT NULL);
 diff --git a/examples/skill-experiment/usage.sql b/examples/skill-experiment/usage.sql
 new file mode 100644
-index 0000000..1b2751f
+index 0000000..86042b5
 --- /dev/null
 +++ b/examples/skill-experiment/usage.sql
-@@ -0,0 +1,18 @@
-+-- Bind :as_of to the data watermark. Compare all assigned users with 14 complete UTC days.
-+-- The original day is excluded from repeat creates, included for entry impressions & clicks.
+@@ -0,0 +1,43 @@
++-- SQLite. Bind :as_of to a complete UTC watermark (Unix seconds).
++-- Compare every assigned account over [entry, entry + 14 days), including zeros.
 +WITH cohort AS (
-+  SELECT *, (entered / 86400 + 1) * 86400 AS next_day
-+  FROM allocations WHERE experiment='dsh_skill_card_v1'
-+), users AS (
-+  SELECT a.*,
-+    EXISTS(SELECT 1 FROM signals s WHERE s.experiment=a.experiment AND s.user_id=a.user_id
-+      AND s.event='skill_shown' AND s.at>=a.entered AND s.at<a.next_day+14*86400) shown,
-+    EXISTS(SELECT 1 FROM signals s WHERE s.experiment=a.experiment AND s.user_id=a.user_id
-+      AND s.event='skill_clicked' AND s.at>=a.entered AND s.at<a.next_day+14*86400) clicked,
-+    EXISTS(SELECT 1 FROM creations c WHERE c.user_id=a.user_id
-+      AND c.completed_at>=a.next_day AND c.completed_at<a.next_day+14*86400) repeated
-+  FROM cohort a WHERE a.next_day+14*86400<=:as_of
++  SELECT *, entered+14*86400 AS cutoff FROM allocations
++  WHERE experiment='dsh_skill_card_v2' AND entered+14*86400<=:as_of
++), events AS (
++  SELECT a.user_id,
++    max(s.event='skill_shown') AS shown,
++    max(s.event='skill_clicked') AS clicked,
++    max(s.event='skill_download_requested') AS requested,
++    max(s.event='skill_download_requested' AND EXISTS (
++      SELECT 1 FROM signals v WHERE v.experiment=s.experiment AND v.user_id=s.user_id
++        AND v.region=s.region AND v.task_id=s.task_id AND v.event='skill_shown'
++        AND v.at>=a.entered AND v.at<=s.at
++    )) AS requested_after_view
++  FROM cohort a JOIN signals s ON a.experiment=s.experiment AND a.user_id=s.user_id
++    AND s.at>=a.entered AND s.at<a.cutoff
++  GROUP BY a.user_id
++), per_skill AS (
++  -- creations already excludes failures, retries and refinements. Include all
++  -- channels, even tasks with no Skill, but never the original enrollment task.
++  SELECT a.user_id, r.skill_id, count(*) AS tasks
++  FROM cohort a JOIN creations c ON c.user_id=a.user_id
++    AND c.completed_at>=a.entered AND c.completed_at<a.cutoff
++    AND NOT (c.region=a.entry_region AND c.task_id=a.entry_task)
++  LEFT JOIN skill_runs r ON r.region=c.region AND r.task_id=c.task_id
++  GROUP BY a.user_id,r.skill_id
++), activity AS (
++  SELECT user_id, sum(tasks) AS tasks,
++    max(skill_id IS NOT NULL AND tasks>=2) AS reused
++  FROM per_skill GROUP BY user_id
 +)
-+SELECT variant, count(*) AS enrolled, sum(shown) AS exposed, sum(clicked) AS clicked,
-+       1.0*sum(clicked)/nullif(sum(shown),0) AS ctr, avg(repeated) AS repeat_14d
-+FROM users GROUP BY variant ORDER BY variant;
++SELECT a.variant, count(*) AS enrolled,
++  sum(coalesce(e.shown,0)) AS exposed, sum(coalesce(e.clicked,0)) AS clicked,
++  1.0*sum(e.clicked)/nullif(sum(e.shown),0) AS ctr,
++  avg(coalesce(e.requested,0)) AS download_request_rate,
++  1.0*sum(e.requested_after_view)/nullif(sum(e.shown),0) AS download_after_exposure,
++  avg(coalesce(u.reused,0)) AS skill_reuse_rate,
++  avg(coalesce(u.tasks,0)) AS mean_successful_creations,
++  avg(coalesce(u.tasks,0)>0) AS repeat_14d
++FROM cohort a LEFT JOIN events e ON e.user_id=a.user_id
++LEFT JOIN activity u ON u.user_id=a.user_id
++GROUP BY a.variant ORDER BY a.variant;
 diff --git a/lib/client.js b/lib/client.js
-index 9fc3d4c..8932808 100644
+index 9fc3d4c..808fe43 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -1526,6 +1526,11 @@ body[data-ds-dark-theme] .meshy-pending-bg[data-input]{opacity:.35}
+@@ -1526,6 +1526,12 @@ body[data-ds-dark-theme] .meshy-pending-bg[data-input]{opacity:.35}
  .meshy-tool-status .meshy-progress{flex:1;max-width:160px}
  .meshy-tool-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px}
  .meshy-tool-actions .meshy-spacer{flex:1}
 +.meshy-recipe{display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:12px;overflow-wrap:anywhere}
 +.meshy-recipe input:not([type=checkbox]){box-sizing:border-box;width:100%;margin-top:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;color:inherit;background:transparent;font:inherit;padding:6px}
 +.meshy-recipe pre{white-space:pre-wrap;font-size:inherit}
-+.meshy-recipe summary{cursor:pointer}
++.meshy-recipe summary,.meshy-recipe-more summary{cursor:pointer}
++.meshy-recipe-more[open] summary{margin-bottom:4px}
 +.meshy-recipe a{color:inherit;text-decoration:underline}
  .meshy-tool-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-module-platform);font-family:var(--ds-font-family-code,monospace);font-size:11.5px;line-height:17px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;color:var(--dsw-alias-label-secondary)}
  .meshy-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;margin-left:8px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
  .meshy-tool-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
-@@ -2482,6 +2487,17 @@ const en = {
+@@ -2482,6 +2488,18 @@ const en = {
  	"motion.note": "A motion clip has no character of its own, so it does not preview here. Put it on a rigged humanoid to see it.",
  	"action.convert": "Convert to another format…",
  	"tool.view": "View",
++	"recipe.more": "More",
 +	"recipe.save": "Save as Skill",
 +	"recipe.name": "Project name (lowercase letters, digits and single hyphens)",
 +	"recipe.style": "Style to reuse. Omit private details.",
@@ -216,10 +264,11 @@ index 9fc3d4c..8932808 100644
  	"tool.background": "Running in the background",
  	"entry.new": "New",
  	"entry.newHint": "Start a Meshy request in the chat",
-@@ -2884,6 +2900,17 @@ const zh = {
+@@ -2884,6 +2902,18 @@ const zh = {
  	"motion.note": "动作片段不带角色，这里没法预览。套到一个绑好骨骼的人形角色上就能看到。",
  	"action.convert": "转换为其他格式…",
  	"tool.view": "查看",
++	"recipe.more": "更多",
 +	"recipe.save": "保存为 Skill",
 +	"recipe.name": "项目名（小写英文、数字，单词间可用短横线）",
 +	"recipe.style": "要沿用的风格，请勿填写敏感信息",
@@ -234,7 +283,7 @@ index 9fc3d4c..8932808 100644
  	"tool.background": "在后台运行",
  	"entry.new": "新建",
  	"entry.newHint": "在对话里发起一个 Meshy 请求",
-@@ -10732,6 +10759,111 @@ function MeshyPage({ t }) {
+@@ -10732,6 +10762,121 @@ function MeshyPage({ t }) {
  	});
  }
  
@@ -254,6 +303,16 @@ index 9fc3d4c..8932808 100644
 +	return {
 +		shown,
 +		clicked
++	};
++}
++function recipeActions(group, post, taskId) {
++	return {
++		manual: true,
++		recommend: group !== "control",
++		events: group === "treatment" ? cardEvents(post, taskId) : void 0,
++		requestDownload: () => {
++			if (group !== "off") post("skill_download_requested", taskId).catch(() => null);
++		}
 +	};
 +}
 +function watchButton(element, onShown) {
@@ -346,7 +405,7 @@ index 9fc3d4c..8932808 100644
  // src/client/toolviews.tsx
  const MESHY_TOOL_NAMES = [
  	"meshy",
-@@ -10746,9 +10878,10 @@ function argsOf(argsRaw) {
+@@ -10746,9 +10891,10 @@ function argsOf(argsRaw) {
  	if (!argsRaw) return {};
  	try {
  		const parsed = JSON.parse(argsRaw);
@@ -358,7 +417,7 @@ index 9fc3d4c..8932808 100644
  			command: argv.length ? argv.join(" ") : void 0
  		};
  	} catch {
-@@ -10829,10 +10962,108 @@ function SpendNotice({ card, t }) {
+@@ -10829,10 +10975,107 @@ function SpendNotice({ card, t }) {
  		})]
  	});
  }
@@ -381,8 +440,7 @@ index 9fc3d4c..8932808 100644
 +			setEntry({
 +				taskId,
 +				revision,
-+				group,
-+				events: group === "treatment" ? cardEvents(postSkill, taskId) : void 0
++				actions: recipeActions(group, postSkill, taskId)
 +			});
 +		});
 +		return () => {
@@ -390,18 +448,17 @@ index 9fc3d4c..8932808 100644
 +		};
 +	}, [taskId, revision]);
 +	const current = entry && entry.taskId === taskId && entry.revision === revision ? entry : void 0;
-+	const events = current?.events;
++	const events = current?.actions.events;
 +	(0, react.useEffect)(() => {
 +		if (events && button.current) return watchButton(button.current, events.shown);
 +	}, [events]);
 +	return {
 +		button,
-+		events,
-+		visible: !!current && current.group !== "control",
++		actions: current?.actions,
 +		revision
 +	};
 +}
-+function RecipeEditor({ flags, t, onDraft }) {
++function RecipeEditor({ flags, t, onDraft, onDownload }) {
 +	const [slug, setSlug] = (0, react.useState)("");
 +	const [style, setStyle] = (0, react.useState)("");
 +	const [omit, setOmit] = (0, react.useState)([]);
@@ -451,6 +508,7 @@ index 9fc3d4c..8932808 100644
 +						children: t("recipe.draft")
 +					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
 +						download: "SKILL.md",
++						onClick: onDownload,
 +						href: "data:text/markdown;charset=utf-8," + encodeURIComponent(recipe.content),
 +						children: t("recipe.download")
 +					})]
@@ -467,7 +525,7 @@ index 9fc3d4c..8932808 100644
  	const args = argsOf(argsRaw);
  	const kind = kindOf({
  		kind: card?.kind ?? live?.kind,
-@@ -10853,6 +11084,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10853,6 +11096,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  	const credits = live?.credits ?? card?.credits;
  	const isPreview = card?.stage === "preview" || live?.stage === "preview";
  	const error = live?.error ?? card?.error ?? null;
@@ -485,7 +543,7 @@ index 9fc3d4c..8932808 100644
  	const target = taskId || file ? {
  		taskId,
  		resource,
-@@ -10863,19 +11105,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10863,19 +11117,17 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  		if (file) openFile?.(file);
  	};
  	const next = phase !== "done" ? null : kind === "image" ? "imageTo3d" : isPreview && taskId ? "refine" : null;
@@ -513,7 +571,16 @@ index 9fc3d4c..8932808 100644
  	};
  	const status = phase === "active" ? pct ? t("studio.generatingPct", { pct }) : settled ? t("tool.background") : t("tool.running") : phase === "failed" ? error ? firstLine(error) : t("tool.failed") : phase === "canceled" ? t("studio.canceled") : null;
  	const meta = [
-@@ -10948,22 +11188,44 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+@@ -10935,7 +11187,7 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
+ 							children: status
+ 						})] })
+ 					}),
+-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
++					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+ 						className: "meshy-tool-actions",
+ 						children: [
+ 							target && (phase === "done" || phase === "active") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+@@ -10948,22 +11200,55 @@ function AssetCard({ toolName, label, callId, sessionId, cwd, card, argsRaw, set
  								variant: "outline",
  								size: "sm",
  								onClick: () => {
@@ -527,14 +594,24 @@ index 9fc3d4c..8932808 100644
  								},
  								children: t(`action.${next}`)
  							}),
-+							flags && experiment.visible && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
++							flags && experiment.actions?.manual && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
++								className: "meshy-recipe-more",
++								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t("recipe.more") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
++									variant: "outline",
++									size: "sm",
++									"aria-expanded": editing,
++									onClick: () => setEditing(!editing),
++									children: t("recipe.save")
++								})]
++							}),
++							flags && experiment.actions?.recommend && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 +								ref: experiment.button,
 +								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 +									variant: "outline",
 +									size: "sm",
 +									"aria-expanded": editing,
 +									onClick: () => {
-+										if (!editing) experiment.events?.clicked();
++										if (!editing) experiment.actions?.events?.clicked();
 +										setEditing(!editing);
 +									},
 +									children: t("recipe.save")
@@ -548,10 +625,11 @@ index 9fc3d4c..8932808 100644
  						]
 -					})
 +					}),
-+					flags && experiment.visible && editing && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RecipeEditor, {
++					flags && experiment.actions && editing && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RecipeEditor, {
 +						flags,
 +						t,
-+						onDraft: draft
++						onDraft: draft,
++						onDownload: experiment.actions.requestDownload
 +					}, taskId)
  				]
  			})]
@@ -602,16 +680,16 @@ index d5c4286..a20daf6 100644
      ['/api/meshy.login', 'POST', loginStart],
 diff --git a/lib/skill-experiment.js b/lib/skill-experiment.js
 new file mode 100644
-index 0000000..9ecdf77
+index 0000000..b859474
 --- /dev/null
 +++ b/lib/skill-experiment.js
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,56 @@
 +// Host boundary for the result-card experiment. No network collector is enabled by default.
 +import { createHmac, randomBytes } from 'node:crypto'
 +import { TASK_ID } from './tasks.js'
 +
-+export const experiment = 'dsh_skill_card_v1'
-+const names = new Set(['skill_eligible', 'skill_shown', 'skill_clicked'])
++export const experiment = 'dsh_skill_card_v2'
++const names = new Set(['skill_eligible', 'skill_shown', 'skill_clicked', 'skill_download_requested'])
 +const reply = (variant, status = 200) => Response.json({ variant }, {
 +  status, headers: { 'cache-control': 'no-store' },
 +})
@@ -652,7 +730,8 @@ index 0000000..9ecdf77
 +    const task = tag(taskId)
 +    const variant = parseInt(user[0], 16) < 8 ? 'control' : 'treatment'
 +    const id = user + ':' + task + ':' + event
-+    if (event !== 'skill_eligible' && (variant !== 'treatment' || !seen.has(user + ':' + task + ':skill_eligible'))) return null
++    if (event !== 'skill_eligible' && !seen.has(user + ':' + task + ':skill_eligible')) return null
++    if (variant === 'control' && event !== 'skill_eligible' && event !== 'skill_download_requested') return null
 +    if (!seen.has(id)) {
 +      if (seen.size >= 10000) return null
 +      write({ experiment, user, task, event, variant, at: new Date().toISOString() })
@@ -662,29 +741,31 @@ index 0000000..9ecdf77
 +  }
 +}
 diff --git a/src/client/common.tsx b/src/client/common.tsx
-index cecb5ed..091be4b 100644
+index cecb5ed..adc53ee 100644
 --- a/src/client/common.tsx
 +++ b/src/client/common.tsx
-@@ -1044,6 +1044,11 @@ body[data-ds-dark-theme] .meshy-pending-bg[data-input]{opacity:.35}
+@@ -1044,6 +1044,12 @@ body[data-ds-dark-theme] .meshy-pending-bg[data-input]{opacity:.35}
  .meshy-tool-status .meshy-progress{flex:1;max-width:160px}
  .meshy-tool-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px}
  .meshy-tool-actions .meshy-spacer{flex:1}
 +.meshy-recipe{display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:12px;overflow-wrap:anywhere}
 +.meshy-recipe input:not([type=checkbox]){box-sizing:border-box;width:100%;margin-top:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;color:inherit;background:transparent;font:inherit;padding:6px}
 +.meshy-recipe pre{white-space:pre-wrap;font-size:inherit}
-+.meshy-recipe summary{cursor:pointer}
++.meshy-recipe summary,.meshy-recipe-more summary{cursor:pointer}
++.meshy-recipe-more[open] summary{margin-bottom:4px}
 +.meshy-recipe a{color:inherit;text-decoration:underline}
  .meshy-tool-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-module-platform);font-family:var(--ds-font-family-code,monospace);font-size:11.5px;line-height:17px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;color:var(--dsw-alias-label-secondary)}
  .meshy-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;margin-left:8px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
  .meshy-tool-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
 diff --git a/src/client/locales.ts b/src/client/locales.ts
-index 376bb06..937a404 100644
+index 376bb06..e3a02bb 100644
 --- a/src/client/locales.ts
 +++ b/src/client/locales.ts
-@@ -398,6 +398,17 @@ export const en = {
+@@ -398,6 +398,18 @@ export const en = {
    'motion.note': 'A motion clip has no character of its own, so it does not preview here. Put it on a rigged humanoid to see it.',
    'action.convert': 'Convert to another format…',
    'tool.view': 'View',
++  'recipe.more': 'More',
 +  'recipe.save': 'Save as Skill',
 +  'recipe.name': 'Project name (lowercase letters, digits and single hyphens)',
 +  'recipe.style': 'Style to reuse. Omit private details.',
@@ -699,10 +780,11 @@ index 376bb06..937a404 100644
    'tool.background': 'Running in the background',
  
    // The chat's Meshy tab
-@@ -816,6 +827,17 @@ export const zh: typeof en = {
+@@ -816,6 +828,18 @@ export const zh: typeof en = {
    'motion.note': '动作片段不带角色，这里没法预览。套到一个绑好骨骼的人形角色上就能看到。',
    'action.convert': '转换为其他格式…',
    'tool.view': '查看',
++  'recipe.more': '更多',
 +  'recipe.save': '保存为 Skill',
 +  'recipe.name': '项目名（小写英文、数字，单词间可用短横线）',
 +  'recipe.style': '要沿用的风格，请勿填写敏感信息',
@@ -793,12 +875,12 @@ index 0000000..1a784d7
 +}
 diff --git a/src/client/skill-events.ts b/src/client/skill-events.ts
 new file mode 100644
-index 0000000..f438d2f
+index 0000000..da80f47
 --- /dev/null
 +++ b/src/client/skill-events.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,60 @@
 +// Transport sends only the event name and task ID to the plugin host. No prompt or login data.
-+export type SkillEvent = 'skill_eligible' | 'skill_shown' | 'skill_clicked'
++export type SkillEvent = 'skill_eligible' | 'skill_shown' | 'skill_clicked' | 'skill_download_requested'
 +type Post = (event: SkillEvent, taskId: string) => Promise<unknown>
 +export type SkillGroup = 'control' | 'treatment' | 'off'
 +
@@ -818,6 +900,20 @@ index 0000000..f438d2f
 +  const shown = () => exposure ??= post('skill_shown', taskId).catch(() => null)
 +  const clicked = () => click ??= shown().then(() => post('skill_clicked', taskId)).catch(() => null)
 +  return { shown, clicked }
++}
++
++// Manual access is identical across arms. Only the prominent CTA records impressions
++// and opens. With collection off, keep the local editor but never dispatch events.
++export function recipeActions(group: SkillGroup, post: Post, taskId: string) {
++  return {
++    manual: true,
++    recommend: group !== 'control',
++    events: group === 'treatment' ? cardEvents(post, taskId) : undefined,
++    // Never prevent the native download or interpret the click as a completed save.
++    requestDownload: () => {
++      if (group !== 'off') void post('skill_download_requested', taskId).catch(() => null)
++    },
++  }
 +}
 +
 +// Observe the actual button area, not the moment the card is mounted in a long chat.
@@ -844,7 +940,7 @@ index 0000000..f438d2f
 +  return stop
 +}
 diff --git a/src/client/toolviews.tsx b/src/client/toolviews.tsx
-index a526a1c..568f7dc 100644
+index a526a1c..8e8d6b7 100644
 --- a/src/client/toolviews.tsx
 +++ b/src/client/toolviews.tsx
 @@ -2,13 +2,16 @@
@@ -862,7 +958,7 @@ index a526a1c..568f7dc 100644
 -import { checkSession, insertPrompt, MeshyGlyph, openStudio, tagged, useTask, useWorkspaceImage } from './common.tsx'
 +import { api, useAuthRevision, checkSession, insertPrompt, MeshyGlyph, openStudio, tagged, useTask, useWorkspaceImage } from './common.tsx'
 +import { NoticeToast, type Notice } from './handoff.tsx'
-+import { cardEvents, enroll, watchButton, type SkillEvent, type SkillGroup } from './skill-events.ts'
++import { recipeActions, enroll, watchButton, type SkillEvent } from './skill-events.ts'
 +import { projectRecipe, recipeSettings } from './recipe.ts'
  import { detectLocale, type T } from './locales.ts'
  import {
@@ -884,7 +980,7 @@ index a526a1c..568f7dc 100644
    } catch {
      return {}
    }
-@@ -153,6 +156,80 @@ function SpendNotice({ card, t }: { card: MeshyCard | null; t: T }) {
+@@ -153,6 +156,81 @@ function SpendNotice({ card, t }: { card: MeshyCard | null; t: T }) {
  // ---------------------------------------------------------------------------
  // Model and image results (live while the generation runs in the background)
  // ---------------------------------------------------------------------------
@@ -899,26 +995,27 @@ index a526a1c..568f7dc 100644
 +  const revision = useAuthRevision()
 +  const button = useRef<HTMLSpanElement>(null)
 +  const [entry, setEntry] = useState<{
-+    taskId: string, revision: number, group: SkillGroup, events?: ReturnType<typeof cardEvents>
++    taskId: string, revision: number, actions: ReturnType<typeof recipeActions>
 +  }>()
 +  useEffect(() => {
 +    let active = true
 +    setEntry(undefined)
 +    if (taskId) void enroll(postSkill, taskId).then(group => {
 +      if (!active || !group) return
-+      setEntry({ taskId, revision, group, events: group === 'treatment' ? cardEvents(postSkill, taskId) : undefined })
++      setEntry({ taskId, revision, actions: recipeActions(group, postSkill, taskId) })
 +    })
 +    return () => { active = false }
 +  }, [taskId, revision])
 +  const current = entry && entry.taskId === taskId && entry.revision === revision ? entry : undefined
-+  const events = current?.events
++  const events = current?.actions.events
 +  useEffect(() => {
 +    if (events && button.current) return watchButton(button.current, events.shown)
 +  }, [events])
-+  return { button, events, visible: !!current && current.group !== 'control', revision }
++  return { button, actions: current?.actions, revision }
 +}
 +
-+function RecipeEditor({ flags, t, onDraft }: {
++function RecipeEditor({ flags, t, onDraft, onDownload }: {
++  onDownload: () => void
 +  flags: string[]
 +  t: T
 +  onDraft: (prompt: string) => Promise<void>
@@ -953,7 +1050,7 @@ index a526a1c..568f7dc 100644
 +          <Button variant="outline" size="sm" onClick={() => { void onDraft(recipe.savePrompt) }}>
 +            {t('recipe.draft')}
 +          </Button>
-+          <a download="SKILL.md" href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(recipe.content)}>
++          <a download="SKILL.md" onClick={onDownload} href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(recipe.content)}>
 +            {t('recipe.download')}
 +          </a>
 +        </span>
@@ -965,7 +1062,7 @@ index a526a1c..568f7dc 100644
  function AssetCard({
    toolName, label, callId, sessionId, cwd, card, argsRaw, settled, inspect, openFile, inputActions, draftEmpty, t,
  }: {
-@@ -172,7 +249,8 @@ function AssetCard({
+@@ -172,7 +250,8 @@ function AssetCard({
  }) {
    const locale = detectLocale(t)
    const live = useTask(sessionId, callId, card?.taskId)
@@ -975,7 +1072,7 @@ index a526a1c..568f7dc 100644
    const args = argsOf(argsRaw)
  
    const kind = kindOf({ kind: card?.kind ?? live?.kind, resource: card?.resource ?? live?.resource }) ?? ASSET_TOOLS[toolName] ?? 'model'
-@@ -198,20 +276,23 @@ function AssetCard({
+@@ -198,20 +277,23 @@ function AssetCard({
    const isPreview = card?.stage === 'preview' || live?.stage === 'preview'
    const error = live?.error ?? card?.error ?? null
  
@@ -1007,7 +1104,15 @@ index a526a1c..568f7dc 100644
    }
  
    const status =
-@@ -280,16 +361,27 @@ function AssetCard({
+@@ -273,23 +355,44 @@ function AssetCard({
+               )}
+             </span>
+           )}
+-          <span className="meshy-tool-actions">
++          <div className="meshy-tool-actions">
+             {target && (phase === 'done' || phase === 'active') && (
+               <Button variant="outline" size="sm" onClick={view}>
+                 {t('tool.view')}
                </Button>
              )}
              {next && (
@@ -1016,10 +1121,18 @@ index a526a1c..568f7dc 100644
                  {t(`action.${next}`)}
                </Button>
              )}
-+            {flags && experiment.visible && (
++            {flags && experiment.actions?.manual && (
++              <details className="meshy-recipe-more">
++                <summary>{t('recipe.more')}</summary>
++                <Button variant="outline" size="sm" aria-expanded={editing} onClick={() => setEditing(!editing)}>
++                  {t('recipe.save')}
++                </Button>
++              </details>
++            )}
++            {flags && experiment.actions?.recommend && (
 +              <span ref={experiment.button}>
 +                <Button variant="outline" size="sm" aria-expanded={editing} onClick={() => {
-+                  if (!editing) void experiment.events?.clicked()
++                  if (!editing) void experiment.actions?.events?.clicked()
 +                  setEditing(!editing)
 +                }}>
 +                  {t('recipe.save')}
@@ -1028,8 +1141,11 @@ index a526a1c..568f7dc 100644
 +            )}
              <span className="meshy-spacer" />
              <InspectButton inspect={inspect} t={t} />
-           </span>
-+          {flags && experiment.visible && editing && <RecipeEditor key={taskId} flags={flags} t={t} onDraft={draft} />}
+-          </span>
++          </div>
++          {flags && experiment.actions && editing && (
++            <RecipeEditor key={taskId} flags={flags} t={t} onDraft={draft} onDownload={experiment.actions.requestDownload} />
++          )}
          </div>
        </div>
 -      {toast && <Toast text={toast} tone="success" onDone={() => setToast(undefined)} />}
@@ -1038,7 +1154,7 @@ index a526a1c..568f7dc 100644
    )
  }
 diff --git a/tests/host.test.mjs b/tests/host.test.mjs
-index b37cf1e..c142721 100644
+index b37cf1e..5a07a43 100644
 --- a/tests/host.test.mjs
 +++ b/tests/host.test.mjs
 @@ -1,5 +1,5 @@
@@ -1079,7 +1195,7 @@ index b37cf1e..c142721 100644
 +    body: JSON.stringify({ event: "skill_eligible", taskId: "mock-task-12" })
 +  }));
 +  assert.deepEqual(await res.json(), { variant: "control" });
-+  assert.deepEqual(seen, [{ experiment: "dsh_skill_card_v1", event: "skill_eligible",
++  assert.deepEqual(seen, [{ experiment: "dsh_skill_card_v2", event: "skill_eligible",
 +    region: "cn", subject: "user-9", taskId: "mock-task-12" }]);
 +});
 +
@@ -1161,17 +1277,17 @@ index 0000000..8d73abc
 +})
 diff --git a/tests/skill-experiment.test.mjs b/tests/skill-experiment.test.mjs
 new file mode 100644
-index 0000000..87c36ab
+index 0000000..5f2d706
 --- /dev/null
 +++ b/tests/skill-experiment.test.mjs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,238 @@
 +import test from 'node:test'
 +import assert from 'node:assert/strict'
 +import { DatabaseSync } from 'node:sqlite'
 +import { readFileSync } from 'node:fs'
 +import { createSkillRoute, localSkillCollector } from '../lib/skill-experiment.js'
-+import { cardEvents, enroll, watchButton } from '../src/client/skill-events.ts'
-+import { makeCollector } from '../examples/skill-experiment/collector.mjs'
++import { cardEvents, enroll, watchButton, recipeActions } from '../src/client/skill-events.ts'
++import { makeCollector, recordSkillRun } from '../examples/skill-experiment/collector.mjs'
 +
 +const sql = name => readFileSync(new URL('../examples/skill-experiment/' + name + '.sql', import.meta.url), 'utf8')
 +const request = data => new Request('http://host/api/meshy.skill', {
@@ -1186,7 +1302,7 @@ index 0000000..87c36ab
 +  return db
 +}
 +
-+test('only eligible, exposed and opened events, never trust client identity or return internals', async () => {
++test('only allowlisted events, never trust client identity or return internals', async () => {
 +  const route = (collect, identity = () => account) => createSkillRoute({ collect, identity })
 +  assert.deepEqual(await (await route(null)(request(first))).json(), { variant: 'off' })
 +  const forbidden = () => { throw new Error('private') }
@@ -1277,8 +1393,10 @@ index 0000000..87c36ab
 +  assert.equal(usage.all({as_of:day*14}).length,0)
 +  const rows=usage.all({as_of:day*15}).map(r=>({...r}))
 +  assert.deepEqual(rows,[
-+    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,repeat_14d:0},
-+    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,repeat_14d:0.5},
++    {variant:'control',enrolled:1,exposed:0,clicked:0,ctr:null,download_request_rate:0,
++      download_after_exposure:null,skill_reuse_rate:0,mean_successful_creations:0,repeat_14d:0},
++    {variant:'treatment',enrolled:2,exposed:2,clicked:1,ctr:0.5,download_request_rate:0,
++      download_after_exposure:0,skill_reuse_rate:0,mean_successful_creations:0.5,repeat_14d:0.5},
 +  ])
 +})
 +
@@ -1305,4 +1423,99 @@ index 0000000..87c36ab
 +  assert.equal(b.first_cents,8000)
 +  assert.equal(b.mean_90d_cents,3000)
 +  assert.equal(b.mean_90d_cents-c.mean_90d_cents,2000)
++})
++
++test('same manual access, extra recommendation only in treatment, no analytics when off', async () => {
++  const calls = []
++  const post = async (name,id) => { calls.push([name,id]); throw new Error('offline') }
++  for (const group of ['off','control','treatment']) {
++    const card = recipeActions(group,post,first.taskId)
++    assert.equal(card.manual,true)
++    assert.equal(!!card.events,group === 'treatment')
++    if (group !== 'off') assert.equal(card.recommend,group === 'treatment')
++    assert.equal(card.requestDownload(),undefined) // native link must proceed even offline
++  }
++  assert.deepEqual(calls,Array(2).fill(['skill_download_requested',first.taskId]))
++})
++
++test('both groups can request downloads; only exposed users enter post-view conversion', async t => {
++  const db=lab()
++  t.after(()=>db.close())
++  db.exec(`
++    INSERT INTO identities VALUES('cn','login-a','a'),('cn','login-b','b'),('cn','login-c','c');
++    INSERT INTO creations VALUES ('cn','task-aaa1','a',NULL,100,1),
++      ('cn','task-bbb1','b',NULL,101,1), ('cn','task-ccc1','c',NULL,102,1);
++  `)
++  let login, at=120
++  const arms=[0,1,1]
++  const collect=makeCollector(db,{now:()=>at,draw:()=>arms.shift()})
++  const handler=createSkillRoute({identity:()=>({region:'cn',subject:login}),collect})
++  const post=async(event,taskId)=>(await (await handler(request({event,taskId}))).json()).variant
++  for (const id of ['a','b','c']) {
++    login='login-'+id
++    const task='task-'+id.repeat(3)+'1'
++    assert.equal(await post('skill_download_requested',task),null)
++    const group=await enroll(post,task)
++    const pending=[]
++    const card=recipeActions(group,(name,key)=>{
++      const p=post(name,key)
++      pending.push(p)
++      return p
++    },task)
++    if (id==='a') assert.equal(await post('skill_shown',task),null)
++    if (id==='b') await card.events.clicked()
++    card.requestDownload()
++    card.requestDownload()
++    await Promise.all(pending)
++    // Opening the card after a manual download is not a post-view conversion.
++    if (id==='c') { at++; await card.events.shown() }
++  }
++  assert.equal(db.prepare("SELECT count(*) n FROM signals WHERE event='skill_download_requested'").get().n,3)
++  const [c,b]=db.prepare(sql('usage')).all({as_of:15*day})
++  assert.equal(c.exposed,0)
++  assert.equal(c.download_request_rate,1)
++  assert.equal(c.download_after_exposure,null)
++  assert.equal(b.exposed,2)
++  assert.equal(b.clicked,1)
++  assert.equal(b.download_request_rate,1)
++  assert.equal(b.download_after_exposure,0.5)
++  assert.equal(b.skill_reuse_rate,0)
++  assert.equal(await post('skill_download_requested','task-aaa1'),null)
++})
++
++test('14-day ITT: count confirmed same-Skill runs, distinguish web tasks, retain zero users', t => {
++  const db=lab()
++  t.after(()=>db.close())
++  const start=100, end=start+14*day
++  const collect=makeCollector(db,{now:()=>start,draw:()=>1})
++  const create=db.prepare("INSERT INTO creations VALUES('cn',?,?,NULL,?,?)")
++  const run=(id,taskId,skillId)=>recordSkillRun(db,{region:'cn',subject:id,taskId,skillId})
++  for (const id of ['a','b','c','d']) {
++    db.prepare("INSERT INTO identities VALUES('cn',?,?)").run(id,id)
++    create.run('origin-'+id,id,start,1)
++    collect({experiment:'dsh_skill_card_v2',region:'cn',subject:id,taskId:'origin-'+id,event:'skill_eligible'})
++  }
++  create.run('make-one','a',start+1,1)
++  create.run('make-two','a',end-1,1)
++  create.run('make-three','b',start+2,1)
++  create.run('make-four','b',start+3,1)
++  create.run('web-one','c',start+100,0)
++  create.run('web-two','c',start+200,0)
++  create.run('too-late','d',end,1)
++  create.run('too-early','d',start-1,1)
++  assert.equal(run('b','make-one','harbor'),false)
++  assert.equal(run('a','unknown','harbor'),false)
++  assert.equal(run('a','make-one','harbor'),true)
++  assert.equal(run('a','make-one','harbor'),false)
++  assert.equal(run('a','make-one','other'),false)
++  assert.equal(run('a','make-two','harbor'),true)
++  assert.equal(run('b','make-three','harbor'),true)
++  assert.equal(run('b','make-four','other'),true)
++  const q=db.prepare(sql('usage'))
++  assert.equal(q.all({as_of:end-1}).length,0)
++  const [r]=q.all({as_of:end})
++  assert.equal(r.enrolled,4)
++  assert.equal(r.skill_reuse_rate,0.25)
++  assert.equal(r.mean_successful_creations,1.5)
++  assert.equal(r.repeat_14d,0.75)
 +})
